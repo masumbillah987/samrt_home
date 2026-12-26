@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover">
     <title>SmarTech BD | Pro Control</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/mqttws31.min.js"></script>
+    <!-- FIX #1: Paho 1.0.1 — WSS-এ নির্ভরযোগ্য (1.1.0-এ WSS বাগ আছে) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -81,6 +82,7 @@
             cursor: pointer; transition: 0.15s; font-size: 0.85rem;
         }
         .ctrl-btn:active { transform: scale(0.96); }
+        .ctrl-btn:disabled { opacity: 0.5; cursor: not-allowed; }
         .active-on { background: #22c55e !important; box-shadow: 0 0 12px rgba(34, 197, 94, 0.5); }
         .active-off { background: #ef4444 !important; box-shadow: 0 0 12px rgba(239, 68, 68, 0.4); }
         .light-item {
@@ -102,6 +104,7 @@
             width: 100%; height: 5px; border-radius: 10px;
             background: #334155; -webkit-appearance: none;
         }
+        input[type="range"]:disabled { opacity: 0.4; }
         input[type="range"]::-webkit-slider-thumb {
             -webkit-appearance: none; width: 18px; height: 18px;
             border-radius: 50%; background: #22c55e; cursor: pointer;
@@ -276,15 +279,20 @@
 </div>
 
 <script>
-    const EMQX_HOST     = "le01387a.aka.ap-southeast-1.emqxsl.com";
-    const EMQX_WS_PORT  = 8084;
-    const EMQX_WS_PATH  = "/mqtt";
-    const EMQX_WS_URI   = "wss://" + EMQX_HOST + ":" + EMQX_WS_PORT + EMQX_WS_PATH;
+    // ===================== CONFIG =====================
+    const EMQX_HOST    = "le01387a.aka.ap-southeast-1.emqxsl.com";
+    const EMQX_WS_PORT = 8084;
+    const EMQX_WS_PATH = "/mqtt";
 
     const DEFAULT_DEVICE_ID = "device-01";
     const DEFAULT_USER      = "device-01";
     const DEFAULT_PASS      = "Mmasum.Bbillah1234";
 
+    // অপটিমাইজড টাইমআউট — দ্রুত ব্যর্থ হয়ে দ্রুত রিট্রাই
+    const CONNECT_TIMEOUT_SEC = 10;    // Paho connect timeout
+    const WATCHDOG_MS         = 14000; // Watchdog
+
+    // ===================== STATE =====================
     let mqttClient = null;
     let isConnected = false;
     let isConnecting = false;
@@ -301,22 +309,24 @@
     let runtimeTopics = { statusTopic: "", controlTopic: "" };
     let currentDeviceId = "";
 
-    const showLoginBtn   = document.getElementById('showLoginBtn');
-    const loginModal     = document.getElementById('loginModal');
-    const modalDeviceId  = document.getElementById('modalDeviceId');
-    const modalUserId    = document.getElementById('modalUserId');
-    const modalPassword  = document.getElementById('modalPassword');
-    const confirmLoginBtn= document.getElementById('confirmLoginBtn');
-    const cancelLoginBtn = document.getElementById('cancelLoginBtn');
+    // ===================== DOM =====================
+    const showLoginBtn    = document.getElementById('showLoginBtn');
+    const loginModal      = document.getElementById('loginModal');
+    const modalDeviceId   = document.getElementById('modalDeviceId');
+    const modalUserId     = document.getElementById('modalUserId');
+    const modalPassword   = document.getElementById('modalPassword');
+    const confirmLoginBtn = document.getElementById('confirmLoginBtn');
+    const cancelLoginBtn  = document.getElementById('cancelLoginBtn');
 
-    const fanOnBtn    = document.getElementById('fanOnBtn');
-    const fanOffBtn   = document.getElementById('fanOffBtn');
-    const fanSlider   = document.getElementById('fanSpeedSlider');
-    const light1On    = document.getElementById('light1OnBtn');
-    const light1Off   = document.getElementById('light1OffBtn');
-    const light2On    = document.getElementById('light2OnBtn');
-    const light2Off   = document.getElementById('light2OffBtn');
+    const fanOnBtn  = document.getElementById('fanOnBtn');
+    const fanOffBtn = document.getElementById('fanOffBtn');
+    const fanSlider = document.getElementById('fanSpeedSlider');
+    const light1On  = document.getElementById('light1OnBtn');
+    const light1Off = document.getElementById('light1OffBtn');
+    const light2On  = document.getElementById('light2OnBtn');
+    const light2Off = document.getElementById('light2OffBtn');
 
+    // ===================== HELPERS =====================
     function showMessage(text, isError = false, duration = 2500) {
         const toast = document.createElement('div');
         toast.className = 'toast-message';
@@ -327,6 +337,26 @@
         setTimeout(() => toast.remove(), duration);
     }
 
+    function clearWatchdog() {
+        if (connectWatchdog) {
+            clearTimeout(connectWatchdog);
+            connectWatchdog = null;
+        }
+    }
+
+    function destroyClient() {
+        if (!mqttClient) return;
+        try {
+            const old = mqttClient;
+            // হ্যান্ডলার আগে নাল — কলব্যাক রেস কন্ডিশন এড়াতে
+            old.onConnectionLost = null;
+            old.onMessageArrived = null;
+            if (old.isConnected()) old.disconnect();
+        } catch (e) {}
+        mqttClient = null;
+    }
+
+    // ===================== UI =====================
     function updateDashboardUI() {
         const fanIcon = document.getElementById('fanIcon');
         const fanStatusSpan = document.getElementById('fanStatusText');
@@ -341,7 +371,7 @@
             fanStatusSpan.innerHTML = '⏹️ Fan is OFF';
             fanOnBtn.classList.remove('active-on');
             fanOffBtn.classList.add('active-off');
-            fanSlider.disabled = true;
+            fanSlider.disabled = true;  // ফ্যান OFF হলে স্লাইডার ডিজেবল
         }
         fanSlider.value = currentState.fanSpeed;
         document.getElementById('speedPercent').innerText = currentState.fanSpeed + '%';
@@ -375,21 +405,20 @@
 
     function enableControls(enabled) {
         const btns = [fanOnBtn, fanOffBtn, light1On, light1Off, light2On, light2Off];
-        btns.forEach(btn => { if(btn) btn.disabled = !enabled; });
+        btns.forEach(btn => { if (btn) btn.disabled = !enabled; });
         if (enabled && currentState.fanEnabled) fanSlider.disabled = false;
         else if (!enabled) fanSlider.disabled = true;
 
-        const loginHeaderBtn = document.getElementById('showLoginBtn');
         if (enabled) {
-            loginHeaderBtn.textContent = "🚪 Logout";
-            loginHeaderBtn.classList.remove('login-header-btn');
-            loginHeaderBtn.classList.add('logout-btn');
-            loginHeaderBtn.onclick = () => performLogout();
+            showLoginBtn.textContent = "🚪 Logout";
+            showLoginBtn.classList.remove('login-header-btn');
+            showLoginBtn.classList.add('logout-btn');
+            showLoginBtn.onclick = () => performLogout();
         } else {
-            loginHeaderBtn.textContent = "🔐 Login";
-            loginHeaderBtn.classList.remove('logout-btn');
-            loginHeaderBtn.classList.add('login-header-btn');
-            loginHeaderBtn.onclick = () => { loginModal.classList.add('active'); };
+            showLoginBtn.textContent = "🔐 Login";
+            showLoginBtn.classList.remove('logout-btn');
+            showLoginBtn.classList.add('login-header-btn');
+            showLoginBtn.onclick = () => { loginModal.classList.add('active'); };
         }
     }
 
@@ -405,14 +434,15 @@
         }
     }
 
+    // ===================== MQTT =====================
     function onMessageArrived(message) {
         try {
             const payload = message.payloadString;
             if (payload.startsWith('{')) {
                 const data = JSON.parse(payload);
                 let changed = false;
-                if (typeof data.fanEnabled !== 'undefined') { currentState.fanEnabled = data.fanEnabled; changed = true; }
-                if (typeof data.fanSpeed !== 'undefined') { currentState.fanSpeed = data.fanSpeed; changed = true; }
+                if (typeof data.fanEnabled !== 'undefined')  { currentState.fanEnabled  = data.fanEnabled;  changed = true; }
+                if (typeof data.fanSpeed !== 'undefined')    { currentState.fanSpeed    = data.fanSpeed;    changed = true; }
                 if (typeof data.light1State !== 'undefined') { currentState.light1State = data.light1State; changed = true; }
                 if (typeof data.light2State !== 'undefined') { currentState.light2State = data.light2State; changed = true; }
                 if (changed) {
@@ -420,7 +450,7 @@
                     localStorage.setItem('deviceState', JSON.stringify(currentState));
                 }
             }
-        } catch(e) { console.warn("MQTT parse error", e); }
+        } catch (e) { console.warn("MQTT parse error", e); }
     }
 
     function scheduleReconnect() {
@@ -438,7 +468,7 @@
         console.warn("Connection lost:", responseObject);
         isConnected = false;
         isConnecting = false;
-        if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
+        clearWatchdog();
         updateServerStatus(false, '🔴 Connection lost — retrying...');
         enableControls(false);
         scheduleReconnect();
@@ -450,12 +480,12 @@
             return false;
         }
         try {
-            let msg = new Paho.MQTT.Message(cmd);
+            const msg = new Paho.MQTT.Message(cmd);
             msg.destinationName = runtimeTopics.controlTopic;
             msg.qos = 1;
             mqttClient.send(msg);
             return true;
-        } catch(e) {
+        } catch (e) {
             console.warn(e);
             return false;
         }
@@ -466,34 +496,23 @@
         if (!runtimeTopics.statusTopic || !runtimeTopics.controlTopic) return;
         isConnecting = true;
 
-        if (connectWatchdog) clearTimeout(connectWatchdog);
+        clearWatchdog();
         connectWatchdog = setTimeout(() => {
             if (isConnecting) {
                 console.warn('[MQTT] watchdog timeout — forcing retry');
                 isConnecting = false;
-                try {
-                    if (mqttClient) {
-                        mqttClient.onConnectionLost = null;
-                        mqttClient.onMessageArrived = null;
-                        mqttClient.disconnect();
-                    }
-                } catch(e) {}
-                mqttClient = null;
+                destroyClient();
                 scheduleReconnect();
             }
-        }, 25000);
+        }, WATCHDOG_MS);
 
-        if (mqttClient) {
-            try {
-                mqttClient.onConnectionLost = null;
-                mqttClient.onMessageArrived = null;
-                if (mqttClient.isConnected()) mqttClient.disconnect();
-            } catch(e) {}
-            mqttClient = null;
-        }
+        destroyClient();
 
         const clientId = "web_" + Math.random().toString(36).substring(2, 10);
-        mqttClient = new Paho.MQTT.Client(EMQX_WS_URI, clientId);
+
+        // Paho 1.0.1-এ host/port ফর্ম + useSSL + path — WSS-এ নির্ভরযোগ্য
+        mqttClient = new Paho.MQTT.Client(EMQX_HOST, EMQX_WS_PORT, clientId);
+        mqttClient.path = EMQX_WS_PATH;
         mqttClient.onMessageArrived = onMessageArrived;
         mqttClient.onConnectionLost = onConnectionLost;
 
@@ -506,29 +525,41 @@
             mqttClient.connect({
                 userName: mqttUser,
                 password: mqttPass,
+                useSSL: true,
                 mqttVersion: 4,
-                timeout: 15,
+                timeout: CONNECT_TIMEOUT_SEC,
                 keepAliveInterval: 30,
                 cleanSession: true,
                 onSuccess: () => {
-                    if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
+                    clearWatchdog();
                     reconnectAttempts = 0;
                     isConnected = true;
                     isConnecting = false;
                     updateServerStatus(true, '🟢 EMQX connected');
-                    mqttClient.subscribe(runtimeTopics.statusTopic, { qos: 0 });
-                    sendCommand("REFRESH_STATE");
-                    sendCommand("GET_STATUS");
-                    showMessage("✅ Device state synchronized", false);
+
+                    // SUBACK নিশ্চিত হওয়ার পরেই রিফ্রেশ পাঠাই
+                    mqttClient.subscribe(runtimeTopics.statusTopic, {
+                        qos: 0,
+                        onSuccess: () => {
+                            sendCommand("REFRESH_STATE");
+                            sendCommand("GET_STATUS");
+                            showMessage("✅ Device state synchronized", false);
+                        },
+                        onFailure: (err) => {
+                            console.warn("Subscribe failed:", err);
+                            showMessage("⚠️ Subscribe failed", true);
+                        }
+                    });
+
                     enableControls(true);
                     updateDashboardUI();
                 },
                 onFailure: (err) => {
-                    if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
+                    clearWatchdog();
                     console.warn("Connection failed:", err);
                     isConnected = false;
                     isConnecting = false;
-                    let code = err && err.errorCode ? err.errorCode : '?';
+                    const code = err && err.errorCode ? err.errorCode : '?';
                     if (code === 4 || code === 5) {
                         updateServerStatus(false, '🔴 Auth failed — check EMQX user/pass');
                         showMessage("❌ MQTT Auth failed (rc " + code + ")", true, 4000);
@@ -539,18 +570,20 @@
                     scheduleReconnect();
                 }
             });
-        } catch(e) {
-            if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
+        } catch (e) {
+            clearWatchdog();
             console.error("Connect exception:", e);
             isConnecting = false;
             scheduleReconnect();
         }
     }
 
+    // ===================== CREDENTIALS / STORAGE =====================
     function saveLoginCredentials(deviceId, userId, password) {
         localStorage.setItem('emqxDeviceId', deviceId);
         localStorage.setItem('emqxUser', userId);
         localStorage.setItem('emqxPass', password);
+        localStorage.removeItem('emqxLoggedOut');
     }
 
     function clearSavedCredentials() {
@@ -561,9 +594,9 @@
     }
 
     function loadSavedCredentials() {
-        let deviceId = localStorage.getItem('emqxDeviceId') || DEFAULT_DEVICE_ID;
-        let userId   = localStorage.getItem('emqxUser')     || DEFAULT_USER;
-        let pwd      = localStorage.getItem('emqxPass')     || DEFAULT_PASS;
+        const deviceId = localStorage.getItem('emqxDeviceId') || DEFAULT_DEVICE_ID;
+        const userId   = localStorage.getItem('emqxUser')     || DEFAULT_USER;
+        const pwd      = localStorage.getItem('emqxPass')     || DEFAULT_PASS;
         modalDeviceId.value = deviceId;
         modalUserId.value   = userId;
         modalPassword.value = pwd;
@@ -577,10 +610,11 @@
                 const parsed = JSON.parse(savedState);
                 currentState = { ...currentState, ...parsed };
                 updateDashboardUI();
-            } catch(e) {}
+            } catch (e) {}
         }
     }
 
+    // ===================== ACTIONS =====================
     function performLogin() {
         const deviceId = modalDeviceId.value.trim();
         const userId   = modalUserId.value.trim();
@@ -595,17 +629,13 @@
         saveLoginCredentials(deviceId, userId, pwd);
         loginModal.classList.remove('active');
 
-        if (mqttClient) {
-            try {
-                mqttClient.onConnectionLost = null;
-                mqttClient.onMessageArrived = null;
-                if (mqttClient.isConnected()) mqttClient.disconnect();
-            } catch(e) {}
-            mqttClient = null;
-        }
+        clearWatchdog();
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        reconnectAttempts = 0;
+
+        destroyClient();
         isConnected = false;
         isConnecting = false;
-        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         enableControls(false);
         updateServerStatus(false, '🔄 Connecting...');
         establishConnection();
@@ -613,15 +643,8 @@
 
     function performLogout() {
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
-        if (mqttClient) {
-            try {
-                mqttClient.onConnectionLost = null;
-                mqttClient.onMessageArrived = null;
-                if (mqttClient.isConnected()) mqttClient.disconnect();
-            } catch(e) {}
-        }
-        mqttClient = null;
+        clearWatchdog();
+        destroyClient();
         isConnected = false;
         isConnecting = false;
         runtimeTopics = { statusTopic: "", controlTopic: "" };
@@ -631,10 +654,16 @@
         currentState = { fanEnabled: false, fanSpeed: 50, light1State: false, light2State: false };
         updateDashboardUI();
         clearSavedCredentials();
+        localStorage.setItem('emqxLoggedOut', '1');
         showMessage("Logged out successfully", false);
     }
 
     function attemptAutoLogin() {
+        if (localStorage.getItem('emqxLoggedOut') === '1') {
+            enableControls(false);
+            updateServerStatus(false, '🔐 Please login');
+            return;
+        }
         const saved = loadSavedCredentials();
         currentDeviceId = saved.deviceId;
         runtimeTopics.statusTopic  = "devices/" + saved.deviceId + "/status";
@@ -642,22 +671,24 @@
         establishConnection();
     }
 
+    // ===================== EVENTS =====================
     function attachControlEvents() {
-        fanOnBtn.onclick  = () => { sendCommand('FAN_ON');  showMessage("Fan ON requested"); };
-        fanOffBtn.onclick = () => { sendCommand('FAN_OFF'); showMessage("Fan OFF requested"); };
-        fanSlider.onchange= (e) => { sendCommand('SPEED_' + e.target.value); showMessage(`Speed ${e.target.value}%`); };
-        light1On.onclick  = () => { sendCommand('L1_ON');   showMessage("Light 1 ON"); };
-        light1Off.onclick = () => { sendCommand('L1_OFF');  showMessage("Light 1 OFF"); };
-        light2On.onclick  = () => { sendCommand('L2_ON');   showMessage("Light 2 ON"); };
-        light2Off.onclick = () => { sendCommand('L2_OFF');  showMessage("Light 2 OFF"); };
-        fanSlider.oninput = (e) => { document.getElementById('speedPercent').innerText = e.target.value + '%'; };
+        fanOnBtn.onclick   = () => { sendCommand('FAN_ON');  showMessage("Fan ON requested"); };
+        fanOffBtn.onclick  = () => { sendCommand('FAN_OFF'); showMessage("Fan OFF requested"); };
+        fanSlider.onchange = (e) => { sendCommand('SPEED_' + e.target.value); showMessage(`Speed ${e.target.value}%`); };
+        light1On.onclick   = () => { sendCommand('L1_ON');   showMessage("Light 1 ON"); };
+        light1Off.onclick  = () => { sendCommand('L1_OFF');  showMessage("Light 1 OFF"); };
+        light2On.onclick   = () => { sendCommand('L2_ON');   showMessage("Light 2 ON"); };
+        light2Off.onclick  = () => { sendCommand('L2_OFF');  showMessage("Light 2 OFF"); };
+        fanSlider.oninput  = (e) => { document.getElementById('speedPercent').innerText = e.target.value + '%'; };
     }
 
-    showLoginBtn.onclick   = () => { loginModal.classList.add('active'); };
-    cancelLoginBtn.onclick = () => { loginModal.classList.remove('active'); };
-    confirmLoginBtn.onclick= performLogin;
-    loginModal.onclick     = (e) => { if (e.target === loginModal) loginModal.classList.remove('active'); };
+    showLoginBtn.onclick    = () => { loginModal.classList.add('active'); };
+    cancelLoginBtn.onclick  = () => { loginModal.classList.remove('active'); };
+    confirmLoginBtn.onclick = performLogin;
+    loginModal.onclick      = (e) => { if (e.target === loginModal) loginModal.classList.remove('active'); };
 
+    // ===================== INIT =====================
     window.addEventListener('load', () => {
         // DNS / TLS pre-warm
         fetch("https://" + EMQX_HOST + ":" + EMQX_WS_PORT + "/", { mode: "no-cors" }).catch(() => {});
