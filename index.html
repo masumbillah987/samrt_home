@@ -4,7 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover">
     <title>SmarTech BD | Pro Control</title>
-    <!-- ✅ Paho 1.1.0 (MQTT 3.1.1 সাপোর্ট করে) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/mqttws31.min.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -253,7 +252,6 @@
     </div>
 </div>
 
-<!-- Login Modal -->
 <div id="loginModal" class="modal-overlay">
     <div class="login-modal">
         <div class="header">🔐 EMQX Connect</div>
@@ -278,7 +276,6 @@
 </div>
 
 <script>
-    // ======================= EMQX SERVERLESS CONFIG =======================
     const EMQX_HOST     = "le01387a.aka.ap-southeast-1.emqxsl.com";
     const EMQX_WS_PORT  = 8084;
     const EMQX_WS_PATH  = "/mqtt";
@@ -287,12 +284,14 @@
     const DEFAULT_DEVICE_ID = "device-01";
     const DEFAULT_USER      = "device-01";
     const DEFAULT_PASS      = "Mmasum.Bbillah1234";
-    // =====================================================================
 
     let mqttClient = null;
     let isConnected = false;
     let isConnecting = false;
     let reconnectTimer = null;
+    let reconnectAttempts = 0;
+    let connectWatchdog = null;
+
     let currentState = {
         fanEnabled: false,
         fanSpeed: 50,
@@ -424,8 +423,11 @@
         } catch(e) { console.warn("MQTT parse error", e); }
     }
 
-    function scheduleReconnect(delay = 3000) {
+    function scheduleReconnect() {
         if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectAttempts++;
+        const delay = reconnectAttempts <= 3 ? 2000 : (reconnectAttempts <= 6 ? 5000 : 10000);
+        console.log(`[MQTT] reconnect #${reconnectAttempts} in ${delay}ms`);
         reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
             establishConnection();
@@ -436,9 +438,10 @@
         console.warn("Connection lost:", responseObject);
         isConnected = false;
         isConnecting = false;
+        if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
         updateServerStatus(false, '🔴 Connection lost — retrying...');
         enableControls(false);
-        scheduleReconnect(3000);
+        scheduleReconnect();
     }
 
     function sendCommand(cmd) {
@@ -461,8 +464,24 @@
     function establishConnection() {
         if (isConnecting) return;
         if (!runtimeTopics.statusTopic || !runtimeTopics.controlTopic) return;
-
         isConnecting = true;
+
+        if (connectWatchdog) clearTimeout(connectWatchdog);
+        connectWatchdog = setTimeout(() => {
+            if (isConnecting) {
+                console.warn('[MQTT] watchdog timeout — forcing retry');
+                isConnecting = false;
+                try {
+                    if (mqttClient) {
+                        mqttClient.onConnectionLost = null;
+                        mqttClient.onMessageArrived = null;
+                        mqttClient.disconnect();
+                    }
+                } catch(e) {}
+                mqttClient = null;
+                scheduleReconnect();
+            }
+        }, 25000);
 
         if (mqttClient) {
             try {
@@ -487,11 +506,13 @@
             mqttClient.connect({
                 userName: mqttUser,
                 password: mqttPass,
-                mqttVersion: 4,          // ✅ MQTT 3.1.1 (EMQX Serverless-এর জন্য বাধ্যতামূলক)
-                timeout: 5,              // ✅ দ্রুত টাইমআউট
-                keepAliveInterval: 60,
+                mqttVersion: 4,
+                timeout: 15,
+                keepAliveInterval: 30,
                 cleanSession: true,
                 onSuccess: () => {
+                    if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
+                    reconnectAttempts = 0;
                     isConnected = true;
                     isConnecting = false;
                     updateServerStatus(true, '🟢 EMQX connected');
@@ -503,6 +524,7 @@
                     updateDashboardUI();
                 },
                 onFailure: (err) => {
+                    if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
                     console.warn("Connection failed:", err);
                     isConnected = false;
                     isConnecting = false;
@@ -510,18 +532,18 @@
                     if (code === 4 || code === 5) {
                         updateServerStatus(false, '🔴 Auth failed — check EMQX user/pass');
                         showMessage("❌ MQTT Auth failed (rc " + code + ")", true, 4000);
-                        scheduleReconnect(10000);
                     } else {
                         updateServerStatus(false, '🔴 Connect failed (rc ' + code + ') — retrying...');
-                        scheduleReconnect(3000);
                     }
                     enableControls(false);
+                    scheduleReconnect();
                 }
             });
         } catch(e) {
+            if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
             console.error("Connect exception:", e);
             isConnecting = false;
-            scheduleReconnect(3000);
+            scheduleReconnect();
         }
     }
 
@@ -591,6 +613,7 @@
 
     function performLogout() {
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
         if (mqttClient) {
             try {
                 mqttClient.onConnectionLost = null;
@@ -636,6 +659,8 @@
     loginModal.onclick     = (e) => { if (e.target === loginModal) loginModal.classList.remove('active'); };
 
     window.addEventListener('load', () => {
+        // DNS / TLS pre-warm
+        fetch("https://" + EMQX_HOST + ":" + EMQX_WS_PORT + "/", { mode: "no-cors" }).catch(() => {});
         attachControlEvents();
         loadDeviceState();
         updateDashboardUI();
