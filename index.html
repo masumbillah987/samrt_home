@@ -6,432 +6,182 @@
     <title>SmarTech BD | Pro Control</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             background: radial-gradient(ellipse at 20% 30%, #0b1120, #030712);
             color: #fff;
             font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, 'Poppins', sans-serif;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            padding: 20px;
-            position: relative;
-            overflow-x: hidden;
+            display: flex; justify-content: center; align-items: center;
+            min-height: 100vh; padding: 20px; position: relative; overflow-x: hidden;
         }
-
         body::before {
-            content: '';
-            position: fixed;
-            inset: 0;
+            content: ''; position: fixed; inset: 0;
             background: radial-gradient(circle at 60% 40%, rgba(56, 189, 248, 0.08) 0%, transparent 60%);
-            pointer-events: none;
-            z-index: 0;
+            pointer-events: none; z-index: 0;
         }
-
-        .container {
-            width: 100%;
-            max-width: 520px;
-            margin: 0 auto;
-            position: relative;
-            z-index: 2;
-        }
-
+        .container { width: 100%; max-width: 520px; margin: 0 auto; position: relative; z-index: 2; }
         .card {
-            background: rgba(18, 25, 45, 0.65);
-            backdrop-filter: blur(16px);
-            border-radius: 2rem;
-            padding: 1.5rem;
+            background: rgba(18, 25, 45, 0.65); backdrop-filter: blur(16px);
+            border-radius: 2rem; padding: 1.5rem;
             box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
             transition: transform 0.25s ease, box-shadow 0.3s ease;
         }
-
         .card:hover {
             transform: translateY(-2px);
             box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(56, 189, 248, 0.2);
         }
-
-        .dashboard-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 1.5rem;
-        }
-
-        .header-left {
-            flex: 1;
-            visibility: hidden;
-        }
-
-        .brand-center {
-            text-align: center;
-            flex: 0 0 auto;
-        }
-
+        .dashboard-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+        .header-left { flex: 1; visibility: hidden; }
+        .brand-center { text-align: center; flex: 0 0 auto; }
         .brand-center h1 {
-            font-size: 1.8rem;
-            font-weight: 700;
+            font-size: 1.8rem; font-weight: 700;
             background: linear-gradient(135deg, #ffffff, #94a3f8);
-            -webkit-background-clip: text;
-            background-clip: text;
-            color: transparent;
-            letter-spacing: -0.3px;
-            margin-bottom: 0.1rem;
+            -webkit-background-clip: text; background-clip: text; color: transparent;
+            letter-spacing: -0.3px; margin-bottom: 0.1rem;
         }
-
         .pro-badge {
-            font-size: 0.7rem;
-            font-weight: 500;
-            background: rgba(56, 189, 248, 0.2);
-            padding: 0.2rem 0.6rem;
-            border-radius: 2rem;
-            color: #7dd3fc;
-            display: inline-block;
-            letter-spacing: 0.5px;
+            font-size: 0.7rem; font-weight: 500; background: rgba(56, 189, 248, 0.2);
+            padding: 0.2rem 0.6rem; border-radius: 2rem; color: #7dd3fc;
+            display: inline-block; letter-spacing: 0.5px;
         }
-
-        .action-buttons {
-            flex: 1;
-            display: flex;
-            justify-content: flex-end;
-            gap: 0.75rem;
-        }
-
+        .action-buttons { flex: 1; display: flex; justify-content: flex-end; gap: 0.75rem; }
         .icon-btn {
-            background: rgba(30, 41, 59, 0.7);
-            backdrop-filter: blur(8px);
-            border: none;
-            padding: 0.5rem 1rem;
-            border-radius: 2rem;
-            font-weight: 600;
-            cursor: pointer;
-            color: white;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-            font-size: 0.8rem;
-            transition: all 0.2s;
-            font-family: inherit;
+            background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(8px);
+            border: none; padding: 0.5rem 1rem; border-radius: 2rem;
+            font-weight: 600; cursor: pointer; color: white;
+            display: flex; align-items: center; gap: 0.5rem;
+            font-size: 0.8rem; transition: all 0.2s; font-family: inherit;
         }
-
-        .icon-btn:active {
-            transform: scale(0.96);
-        }
-
-        .login-header-btn {
-            background: rgba(245, 158, 11, 0.9);
-        }
-
-        .logout-btn {
-            background: rgba(239, 68, 68, 0.9);
-        }
-
+        .icon-btn:active { transform: scale(0.96); }
+        .login-header-btn { background: rgba(245, 158, 11, 0.9); }
+        .logout-btn { background: rgba(239, 68, 68, 0.9); }
         .card-title {
-            font-size: 1.1rem;
-            font-weight: 600;
-            color: #a5f3fc;
-            margin-bottom: 1rem;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-            border-left: 3px solid #38bdf8;
-            padding-left: 0.75rem;
+            font-size: 1.1rem; font-weight: 600; color: #a5f3fc; margin-bottom: 1rem;
+            display: flex; align-items: center; gap: 0.5rem;
+            border-left: 3px solid #38bdf8; padding-left: 0.75rem;
         }
-
-        .fan-container {
-            display: flex;
-            justify-content: center;
-            margin: 1rem 0;
-        }
-
-        .fan-icon {
-            width: 90px;
-            height: 90px;
-            fill: #64748b;
-            transition: all 0.2s;
-        }
-
+        .fan-container { display: flex; justify-content: center; margin: 1rem 0; }
+        .fan-icon { width: 90px; height: 90px; fill: #64748b; transition: all 0.2s; }
         .spinning {
             animation: spinFan 0.7s linear infinite;
-            fill: #22c55e !important;
-            filter: drop-shadow(0 0 10px #22c55e);
+            fill: #22c55e !important; filter: drop-shadow(0 0 10px #22c55e);
         }
-
-        @keyframes spinFan {
-            100% { transform: rotate(360deg); }
-        }
-
+        @keyframes spinFan { 100% { transform: rotate(360deg); } }
         .status-text {
-            text-align: center;
-            font-size: 0.85rem;
-            font-weight: 500;
-            background: rgba(15, 23, 42, 0.6);
-            padding: 0.4rem 1rem;
-            border-radius: 2rem;
-            display: inline-block;
-            width: auto;
-            margin: 0.5rem auto;
+            text-align: center; font-size: 0.85rem; font-weight: 500;
+            background: rgba(15, 23, 42, 0.6); padding: 0.4rem 1rem;
+            border-radius: 2rem; display: inline-block; width: auto; margin: 0.5rem auto;
         }
-
         .button-group {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 0.75rem;
-            margin: 1rem 0 0.5rem;
+            display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin: 1rem 0 0.5rem;
         }
-
         .ctrl-btn {
-            padding: 0.75rem;
-            border-radius: 3rem;
-            font-weight: 700;
-            background: #334155;
-            border: none;
-            color: white;
-            cursor: pointer;
-            transition: 0.15s;
-            font-size: 0.85rem;
+            padding: 0.75rem; border-radius: 3rem; font-weight: 700;
+            background: #334155; border: none; color: white;
+            cursor: pointer; transition: 0.15s; font-size: 0.85rem;
         }
-
-        .ctrl-btn:active {
-            transform: scale(0.96);
-        }
-
-        .active-on {
-            background: #22c55e !important;
-            box-shadow: 0 0 12px rgba(34, 197, 94, 0.5);
-        }
-
-        .active-off {
-            background: #ef4444 !important;
-            box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
-        }
-
+        .ctrl-btn:active { transform: scale(0.96); }
+        .active-on { background: #22c55e !important; box-shadow: 0 0 12px rgba(34, 197, 94, 0.5); }
+        .active-off { background: #ef4444 !important; box-shadow: 0 0 12px rgba(239, 68, 68, 0.4); }
         .light-item {
-            background: rgba(15, 23, 42, 0.5);
-            border-radius: 1.5rem;
-            padding: 1rem;
-            margin-top: 0.75rem;
-            backdrop-filter: blur(4px);
-            border: 1px solid rgba(56, 189, 248, 0.2);
-            transition: all 0.2s;
+            background: rgba(15, 23, 42, 0.5); border-radius: 1.5rem; padding: 1rem;
+            margin-top: 0.75rem; backdrop-filter: blur(4px);
+            border: 1px solid rgba(56, 189, 248, 0.2); transition: all 0.2s;
         }
-
         .light-label {
-            font-size: 0.95rem;
-            font-weight: 600;
-            margin-bottom: 0.6rem;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
+            font-size: 0.95rem; font-weight: 600; margin-bottom: 0.6rem;
+            display: flex; align-items: center; gap: 0.5rem;
         }
-
-        .light-glow {
-            color: #fbbf24;
-            text-shadow: 0 0 6px #f59e0b;
-        }
-
-        .slider-container {
-            margin-top: 0.75rem;
-            padding: 0.5rem 0;
-        }
-
+        .light-glow { color: #fbbf24; text-shadow: 0 0 6px #f59e0b; }
+        .slider-container { margin-top: 0.75rem; padding: 0.5rem 0; }
         .slider-label {
-            display: flex;
-            justify-content: space-between;
-            font-size: 0.75rem;
-            color: #94a3b8;
-            margin-bottom: 0.4rem;
+            display: flex; justify-content: space-between;
+            font-size: 0.75rem; color: #94a3b8; margin-bottom: 0.4rem;
         }
-
         input[type="range"] {
-            width: 100%;
-            height: 5px;
-            border-radius: 10px;
-            background: #334155;
-            -webkit-appearance: none;
+            width: 100%; height: 5px; border-radius: 10px;
+            background: #334155; -webkit-appearance: none;
         }
-
         input[type="range"]::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            width: 18px;
-            height: 18px;
-            border-radius: 50%;
-            background: #22c55e;
-            cursor: pointer;
-            box-shadow: 0 0 6px #22c55e;
-            border: 2px solid white;
+            -webkit-appearance: none; width: 18px; height: 18px;
+            border-radius: 50%; background: #22c55e; cursor: pointer;
+            box-shadow: 0 0 6px #22c55e; border: 2px solid white;
         }
-
         .server-status {
-            text-align: center;
-            font-size: 0.75rem;
-            padding: 0.6rem;
-            margin-top: 1rem;
-            border-radius: 2rem;
-            background: rgba(15, 23, 42, 0.5);
-            backdrop-filter: blur(4px);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.5rem;
+            text-align: center; font-size: 0.75rem; padding: 0.6rem;
+            margin-top: 1rem; border-radius: 2rem;
+            background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(4px);
+            display: flex; align-items: center; justify-content: center; gap: 0.5rem;
         }
-
         .status-badge {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            display: inline-block;
+            width: 8px; height: 8px; border-radius: 50%; display: inline-block;
             animation: pulse 1.5s infinite;
         }
-
-        .badge-online {
-            background: #22c55e;
-            box-shadow: 0 0 6px #22c55e;
-        }
-
-        .badge-offline {
-            background: #ef4444;
-        }
-
+        .badge-online { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+        .badge-offline { background: #ef4444; }
         @keyframes pulse {
             0%,100% { opacity: 1; transform: scale(1); }
             50% { opacity: 0.6; transform: scale(1.2); }
         }
-
         .modal-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.85);
-            backdrop-filter: blur(16px);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 1000;
-            visibility: hidden;
-            opacity: 0;
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(16px);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 1000; visibility: hidden; opacity: 0;
             transition: visibility 0.2s, opacity 0.2s;
         }
-
-        .modal-overlay.active {
-            visibility: visible;
-            opacity: 1;
-        }
-
+        .modal-overlay.active { visibility: visible; opacity: 1; }
         .login-modal {
-            background: rgba(18, 25, 45, 0.95);
-            border-radius: 2rem;
-            padding: 2rem;
-            width: calc(100% - 40px);
-            max-width: 380px;
+            background: rgba(18, 25, 45, 0.95); border-radius: 2rem; padding: 2rem;
+            width: calc(100% - 40px); max-width: 380px;
             backdrop-filter: blur(24px);
             border: 1px solid rgba(56, 189, 248, 0.3);
             box-shadow: 0 30px 50px rgba(0, 0, 0, 0.5);
             animation: modalPop 0.3s ease;
         }
-
         @keyframes modalPop {
             from { transform: scale(0.92); opacity: 0; }
             to { transform: scale(1); opacity: 1; }
         }
-
         .login-modal .header {
-            font-size: 1.75rem;
-            font-weight: 700;
-            margin-bottom: 1rem;
+            font-size: 1.75rem; font-weight: 700; margin-bottom: 1rem;
             text-align: center;
             background: linear-gradient(135deg, #fef08a, #fcd34d);
-            -webkit-background-clip: text;
-            background-clip: text;
-            color: transparent;
+            -webkit-background-clip: text; background-clip: text; color: transparent;
         }
-
-        .form-group {
-            margin-bottom: 1.25rem;
-        }
-
+        .form-group { margin-bottom: 1.25rem; }
         .form-group label {
-            display: block;
-            font-size: 0.8rem;
-            font-weight: 600;
-            color: #cbd5e1;
-            margin-bottom: 0.4rem;
-            margin-left: 0.5rem;
+            display: block; font-size: 0.8rem; font-weight: 600;
+            color: #cbd5e1; margin-bottom: 0.4rem; margin-left: 0.5rem;
         }
-
         .login-modal input {
-            width: 100%;
-            padding: 0.75rem 1rem;
+            width: 100%; padding: 0.75rem 1rem;
             background: rgba(15, 23, 42, 0.9);
-            border: 1.5px solid #334155;
-            border-radius: 2rem;
-            font-size: 0.9rem;
-            color: white;
+            border: 1.5px solid #334155; border-radius: 2rem;
+            font-size: 0.9rem; color: white;
         }
-
-        .login-modal input:focus {
-            outline: none;
-            border-color: #38bdf8;
-        }
-
-        .modal-buttons {
-            display: flex;
-            gap: 0.75rem;
-            margin-top: 1.5rem;
-        }
-
+        .login-modal input:focus { outline: none; border-color: #38bdf8; }
+        .modal-buttons { display: flex; gap: 0.75rem; margin-top: 1.5rem; }
         .modal-buttons button {
-            flex: 1;
-            padding: 0.75rem;
-            border-radius: 2rem;
-            font-weight: 700;
-            border: none;
-            cursor: pointer;
-            font-size: 0.85rem;
+            flex: 1; padding: 0.75rem; border-radius: 2rem;
+            font-weight: 700; border: none; cursor: pointer; font-size: 0.85rem;
         }
-
-        .modal-login-btn {
-            background: linear-gradient(95deg, #f59e0b, #d97706);
-            color: white;
-        }
-
-        .modal-cancel-btn {
-            background: #334155;
-            color: white;
-        }
-
+        .modal-login-btn { background: linear-gradient(95deg, #f59e0b, #d97706); color: white; }
+        .modal-cancel-btn { background: #334155; color: white; }
         .toast-message {
-            position: fixed;
-            bottom: 30px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #1e293b;
-            color: #facc15;
-            padding: 0.6rem 1.5rem;
-            border-radius: 3rem;
-            font-size: 0.8rem;
-            font-weight: 500;
-            z-index: 1100;
-            backdrop-filter: blur(12px);
-            border-left: 3px solid #facc15;
-            pointer-events: none;
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+            background: #1e293b; color: #facc15; padding: 0.6rem 1.5rem;
+            border-radius: 3rem; font-size: 0.8rem; font-weight: 500;
+            z-index: 1100; backdrop-filter: blur(12px);
+            border-left: 3px solid #facc15; pointer-events: none;
             animation: toastFade 2.2s ease forwards;
         }
-
         @keyframes toastFade {
             0% { opacity: 0; transform: translateX(-50%) translateY(20px); }
             15% { opacity: 1; transform: translateX(-50%) translateY(0); }
             85% { opacity: 1; transform: translateX(-50%) translateY(0); }
             100% { opacity: 0; transform: translateX(-50%) translateY(20px); }
         }
-
         @media (max-width: 480px) {
             body { padding: 12px; }
             .card { padding: 1.25rem; }
@@ -502,7 +252,7 @@
     </div>
 </div>
 
-<!-- Login Modal for EMQX Serverless -->
+<!-- Login Modal -->
 <div id="loginModal" class="modal-overlay">
     <div class="login-modal">
         <div class="header">🔐 EMQX Connect</div>
@@ -513,11 +263,11 @@
         </div>
         <div class="form-group">
             <label>👤 MQTT Username</label>
-            <input type="text" id="modalUserId" placeholder="device-01" autocomplete="off">
+            <input type="text" id="modalUserId" placeholder="device-01" value="device-01" autocomplete="off">
         </div>
         <div class="form-group">
             <label>🔒 MQTT Password</label>
-            <input type="password" id="modalPassword" placeholder="Password" autocomplete="off">
+            <input type="password" id="modalPassword" placeholder="Password" value="Mmasum.Bbillah1234" autocomplete="off">
         </div>
         <div class="modal-buttons">
             <button class="modal-cancel-btn" id="cancelLoginBtn">Cancel</button>
@@ -531,6 +281,10 @@
     const EMQX_HOST = "le01387a.aka.ap-southeast-1.emqxsl.com";
     const EMQX_WS_PORT = 8084;
     const EMQX_WS_PATH = "/mqtt";
+
+    const DEFAULT_DEVICE_ID = "device-01";
+    const DEFAULT_USER = "device-01";
+    const DEFAULT_PASS = "Mmasum.Bbillah1234";
     // =====================================================================
 
     let mqttClient = null;
@@ -542,7 +296,7 @@
         light1State: false,
         light2State: false
     };
-    let runtimeTopics = { statusTopic: "devices/device-01/status", controlTopic: "devices/device-01/control" };
+    let runtimeTopics = { statusTopic: "", controlTopic: "" };
     let currentDeviceId = "";
 
     const showLoginBtn = document.getElementById('showLoginBtn');
@@ -679,12 +433,13 @@
 
     function sendCommand(cmd) {
         if (!mqttClient || !isConnected) {
-            showMessage("Not connected. Please login.", true);
+            showMessage("Not connected. Please wait...", true);
             return false;
         }
         try {
             let msg = new Paho.MQTT.Message(cmd);
             msg.destinationName = runtimeTopics.controlTopic;
+            msg.qos = 1;
             mqttClient.send(msg);
             return true;
         } catch(e) {
@@ -704,15 +459,16 @@
         mqttClient.onMessageArrived = onMessageArrived;
         mqttClient.onConnectionLost = onConnectionLost;
 
-        const mqttUser = localStorage.getItem('emqxUser') || '';
-        const mqttPass = localStorage.getItem('emqxPass') || '';
+        const mqttUser = localStorage.getItem('emqxUser') || DEFAULT_USER;
+        const mqttPass = localStorage.getItem('emqxPass') || DEFAULT_PASS;
 
         mqttClient.connect({
             useSSL: true,
             userName: mqttUser,
             password: mqttPass,
             path: EMQX_WS_PATH,
-            timeout: 8,
+            timeout: 10,
+            keepAliveInterval: 60,
             onSuccess: () => {
                 isConnected = true;
                 updateServerStatus(true, '🟢 EMQX connected');
@@ -748,16 +504,16 @@
     }
 
     function loadSavedCredentials() {
-        const deviceId = localStorage.getItem('emqxDeviceId');
-        const userId = localStorage.getItem('emqxUser');
-        const pwd = localStorage.getItem('emqxPass');
-        if (deviceId && userId && pwd) {
-            modalDeviceId.value = deviceId;
-            modalUserId.value = userId;
-            modalPassword.value = pwd;
-            return { deviceId, userId, pwd };
-        }
-        return null;
+        let deviceId = localStorage.getItem('emqxDeviceId');
+        let userId = localStorage.getItem('emqxUser');
+        let pwd = localStorage.getItem('emqxPass');
+        if (!deviceId) deviceId = DEFAULT_DEVICE_ID;
+        if (!userId) userId = DEFAULT_USER;
+        if (!pwd) pwd = DEFAULT_PASS;
+        modalDeviceId.value = deviceId;
+        modalUserId.value = userId;
+        modalPassword.value = pwd;
+        return { deviceId, userId, pwd };
     }
 
     function loadDeviceState() {
@@ -812,15 +568,11 @@
 
     function attemptAutoLogin() {
         const saved = loadSavedCredentials();
-        if (saved) {
-            currentDeviceId = saved.deviceId;
-            runtimeTopics.statusTopic = "devices/" + saved.deviceId + "/status";
-            runtimeTopics.controlTopic = "devices/" + saved.deviceId + "/control";
-            establishConnection();
-        } else {
-            enableControls(false);
-            updateServerStatus(false, '🔐 EMQX gateway ready');
-        }
+        currentDeviceId = saved.deviceId;
+        runtimeTopics.statusTopic = "devices/" + saved.deviceId + "/status";
+        runtimeTopics.controlTopic = "devices/" + saved.deviceId + "/control";
+        updateServerStatus(false, '🔄 Connecting...');
+        establishConnection();
     }
 
     function attachControlEvents() {
