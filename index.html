@@ -4,434 +4,187 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover">
     <title>SmarTech BD | Pro Control</title>
+    <!-- Paho 1.0.1 — WSS-এ নির্ভরযোগ্য -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             background: radial-gradient(ellipse at 20% 30%, #0b1120, #030712);
             color: #fff;
             font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, 'Poppins', sans-serif;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            padding: 20px;
-            position: relative;
-            overflow-x: hidden;
+            display: flex; justify-content: center; align-items: center;
+            min-height: 100vh; padding: 20px; position: relative; overflow-x: hidden;
         }
-
         body::before {
-            content: '';
-            position: fixed;
-            inset: 0;
+            content: ''; position: fixed; inset: 0;
             background: radial-gradient(circle at 60% 40%, rgba(56, 189, 248, 0.08) 0%, transparent 60%);
-            pointer-events: none;
-            z-index: 0;
+            pointer-events: none; z-index: 0;
         }
-
-        .container {
-            width: 100%;
-            max-width: 520px;
-            margin: 0 auto;
-            position: relative;
-            z-index: 2;
-        }
-
+        .container { width: 100%; max-width: 520px; margin: 0 auto; position: relative; z-index: 2; }
         .card {
-            background: rgba(18, 25, 45, 0.65);
-            backdrop-filter: blur(16px);
-            border-radius: 2rem;
-            padding: 1.5rem;
+            background: rgba(18, 25, 45, 0.65); backdrop-filter: blur(16px);
+            border-radius: 2rem; padding: 1.5rem;
             box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
             transition: transform 0.25s ease, box-shadow 0.3s ease;
         }
-
         .card:hover {
             transform: translateY(-2px);
             box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(56, 189, 248, 0.2);
         }
-
-        .dashboard-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 1.5rem;
-        }
-
-        .header-left {
-            flex: 1;
-            visibility: hidden;
-        }
-
-        .brand-center {
-            text-align: center;
-            flex: 0 0 auto;
-        }
-
+        .dashboard-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+        .header-left { flex: 1; visibility: hidden; }
+        .brand-center { text-align: center; flex: 0 0 auto; }
         .brand-center h1 {
-            font-size: 1.8rem;
-            font-weight: 700;
+            font-size: 1.8rem; font-weight: 700;
             background: linear-gradient(135deg, #ffffff, #94a3f8);
-            -webkit-background-clip: text;
-            background-clip: text;
-            color: transparent;
-            letter-spacing: -0.3px;
-            margin-bottom: 0.1rem;
+            -webkit-background-clip: text; background-clip: text; color: transparent;
+            letter-spacing: -0.3px; margin-bottom: 0.1rem;
         }
-
         .pro-badge {
-            font-size: 0.7rem;
-            font-weight: 500;
-            background: rgba(56, 189, 248, 0.2);
-            padding: 0.2rem 0.6rem;
-            border-radius: 2rem;
-            color: #7dd3fc;
-            display: inline-block;
-            letter-spacing: 0.5px;
+            font-size: 0.7rem; font-weight: 500; background: rgba(56, 189, 248, 0.2);
+            padding: 0.2rem 0.6rem; border-radius: 2rem; color: #7dd3fc;
+            display: inline-block; letter-spacing: 0.5px;
         }
-
-        .action-buttons {
-            flex: 1;
-            display: flex;
-            justify-content: flex-end;
-            gap: 0.75rem;
-        }
-
+        .action-buttons { flex: 1; display: flex; justify-content: flex-end; gap: 0.75rem; }
         .icon-btn {
-            background: rgba(30, 41, 59, 0.7);
-            backdrop-filter: blur(8px);
-            border: none;
-            padding: 0.5rem 1rem;
-            border-radius: 2rem;
-            font-weight: 600;
-            cursor: pointer;
-            color: white;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-            font-size: 0.8rem;
-            transition: all 0.2s;
-            font-family: inherit;
+            background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(8px);
+            border: none; padding: 0.5rem 1rem; border-radius: 2rem;
+            font-weight: 600; cursor: pointer; color: white;
+            display: flex; align-items: center; gap: 0.5rem;
+            font-size: 0.8rem; transition: all 0.2s; font-family: inherit;
         }
-
-        .icon-btn:active {
-            transform: scale(0.96);
-        }
-
-        .login-header-btn {
-            background: rgba(245, 158, 11, 0.9);
-        }
-
-        .logout-btn {
-            background: rgba(239, 68, 68, 0.9);
-        }
-
+        .icon-btn:active { transform: scale(0.96); }
+        .login-header-btn { background: rgba(245, 158, 11, 0.9); }
+        .logout-btn { background: rgba(239, 68, 68, 0.9); }
         .card-title {
-            font-size: 1.1rem;
-            font-weight: 600;
-            color: #a5f3fc;
-            margin-bottom: 1rem;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-            border-left: 3px solid #38bdf8;
-            padding-left: 0.75rem;
+            font-size: 1.1rem; font-weight: 600; color: #a5f3fc; margin-bottom: 1rem;
+            display: flex; align-items: center; gap: 0.5rem;
+            border-left: 3px solid #38bdf8; padding-left: 0.75rem;
         }
-
-        .fan-container {
-            display: flex;
-            justify-content: center;
-            margin: 1rem 0;
-        }
-
-        .fan-icon {
-            width: 90px;
-            height: 90px;
-            fill: #64748b;
-            transition: all 0.2s;
-        }
-
+        .fan-container { display: flex; justify-content: center; margin: 1rem 0; }
+        .fan-icon { width: 90px; height: 90px; fill: #64748b; transition: all 0.2s; }
         .spinning {
             animation: spinFan 0.7s linear infinite;
-            fill: #22c55e !important;
-            filter: drop-shadow(0 0 10px #22c55e);
+            fill: #22c55e !important; filter: drop-shadow(0 0 10px #22c55e);
         }
-
-        @keyframes spinFan {
-            100% { transform: rotate(360deg); }
-        }
-
+        @keyframes spinFan { 100% { transform: rotate(360deg); } }
         .status-text {
-            text-align: center;
-            font-size: 0.85rem;
-            font-weight: 500;
-            background: rgba(15, 23, 42, 0.6);
-            padding: 0.4rem 1rem;
-            border-radius: 2rem;
-            display: inline-block;
-            width: auto;
-            margin: 0.5rem auto;
+            text-align: center; font-size: 0.85rem; font-weight: 500;
+            background: rgba(15, 23, 42, 0.6); padding: 0.4rem 1rem;
+            border-radius: 2rem; display: inline-block; width: auto; margin: 0.5rem auto;
         }
-
         .button-group {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 0.75rem;
-            margin: 1rem 0 0.5rem;
+            display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin: 1rem 0 0.5rem;
         }
-
         .ctrl-btn {
-            padding: 0.75rem;
-            border-radius: 3rem;
-            font-weight: 700;
-            background: #334155;
-            border: none;
-            color: white;
-            cursor: pointer;
-            transition: 0.15s;
-            font-size: 0.85rem;
+            padding: 0.75rem; border-radius: 3rem; font-weight: 700;
+            background: #334155; border: none; color: white;
+            cursor: pointer; transition: 0.15s; font-size: 0.85rem;
         }
-
-        .ctrl-btn:active {
-            transform: scale(0.96);
-        }
-
-        .active-on {
-            background: #22c55e !important;
-            box-shadow: 0 0 12px rgba(34, 197, 94, 0.5);
-        }
-
-        .active-off {
-            background: #ef4444 !important;
-            box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
-        }
-
+        .ctrl-btn:active { transform: scale(0.96); }
+        .ctrl-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .active-on { background: #22c55e !important; box-shadow: 0 0 12px rgba(34, 197, 94, 0.5); }
+        .active-off { background: #ef4444 !important; box-shadow: 0 0 12px rgba(239, 68, 68, 0.4); }
         .light-item {
-            background: rgba(15, 23, 42, 0.5);
-            border-radius: 1.5rem;
-            padding: 1rem;
-            margin-top: 0.75rem;
-            backdrop-filter: blur(4px);
-            border: 1px solid rgba(56, 189, 248, 0.2);
-            transition: all 0.2s;
+            background: rgba(15, 23, 42, 0.5); border-radius: 1.5rem; padding: 1rem;
+            margin-top: 0.75rem; backdrop-filter: blur(4px);
+            border: 1px solid rgba(56, 189, 248, 0.2); transition: all 0.2s;
         }
-
         .light-label {
-            font-size: 0.95rem;
-            font-weight: 600;
-            margin-bottom: 0.6rem;
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
+            font-size: 0.95rem; font-weight: 600; margin-bottom: 0.6rem;
+            display: flex; align-items: center; gap: 0.5rem;
         }
-
-        .light-glow {
-            color: #fbbf24;
-            text-shadow: 0 0 6px #f59e0b;
-        }
-
-        .slider-container {
-            margin-top: 0.75rem;
-            padding: 0.5rem 0;
-        }
-
+        .light-glow { color: #fbbf24; text-shadow: 0 0 6px #f59e0b; }
+        .slider-container { margin-top: 0.75rem; padding: 0.5rem 0; }
         .slider-label {
-            display: flex;
-            justify-content: space-between;
-            font-size: 0.75rem;
-            color: #94a3b8;
-            margin-bottom: 0.4rem;
+            display: flex; justify-content: space-between;
+            font-size: 0.75rem; color: #94a3b8; margin-bottom: 0.4rem;
         }
-
         input[type="range"] {
-            width: 100%;
-            height: 5px;
-            border-radius: 10px;
-            background: #334155;
-            -webkit-appearance: none;
+            width: 100%; height: 5px; border-radius: 10px;
+            background: #334155; -webkit-appearance: none;
         }
-
+        input[type="range"]:disabled { opacity: 0.4; }
         input[type="range"]::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            width: 18px;
-            height: 18px;
-            border-radius: 50%;
-            background: #22c55e;
-            cursor: pointer;
-            box-shadow: 0 0 6px #22c55e;
-            border: 2px solid white;
+            -webkit-appearance: none; width: 18px; height: 18px;
+            border-radius: 50%; background: #22c55e; cursor: pointer;
+            box-shadow: 0 0 6px #22c55e; border: 2px solid white;
         }
-
         .server-status {
-            text-align: center;
-            font-size: 0.75rem;
-            padding: 0.6rem;
-            margin-top: 1rem;
-            border-radius: 2rem;
-            background: rgba(15, 23, 42, 0.5);
-            backdrop-filter: blur(4px);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.5rem;
+            text-align: center; font-size: 0.75rem; padding: 0.6rem;
+            margin-top: 1rem; border-radius: 2rem;
+            background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(4px);
+            display: flex; align-items: center; justify-content: center; gap: 0.5rem;
         }
-
         .status-badge {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            display: inline-block;
+            width: 8px; height: 8px; border-radius: 50%; display: inline-block;
             animation: pulse 1.5s infinite;
         }
-
-        .badge-online {
-            background: #22c55e;
-            box-shadow: 0 0 6px #22c55e;
-        }
-
-        .badge-offline {
-            background: #ef4444;
-        }
-
+        .badge-online { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+        .badge-offline { background: #ef4444; }
         @keyframes pulse {
             0%,100% { opacity: 1; transform: scale(1); }
             50% { opacity: 0.6; transform: scale(1.2); }
         }
-
         .modal-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.85);
-            backdrop-filter: blur(16px);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 1000;
-            visibility: hidden;
-            opacity: 0;
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(16px);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 1000; visibility: hidden; opacity: 0;
             transition: visibility 0.2s, opacity 0.2s;
         }
-
-        .modal-overlay.active {
-            visibility: visible;
-            opacity: 1;
-        }
-
+        .modal-overlay.active { visibility: visible; opacity: 1; }
         .login-modal {
-            background: rgba(18, 25, 45, 0.95);
-            border-radius: 2rem;
-            padding: 2rem;
-            width: calc(100% - 40px);
-            max-width: 380px;
+            background: rgba(18, 25, 45, 0.95); border-radius: 2rem; padding: 2rem;
+            width: calc(100% - 40px); max-width: 380px;
             backdrop-filter: blur(24px);
             border: 1px solid rgba(56, 189, 248, 0.3);
             box-shadow: 0 30px 50px rgba(0, 0, 0, 0.5);
             animation: modalPop 0.3s ease;
         }
-
         @keyframes modalPop {
             from { transform: scale(0.92); opacity: 0; }
             to { transform: scale(1); opacity: 1; }
         }
-
         .login-modal .header {
-            font-size: 1.75rem;
-            font-weight: 700;
-            margin-bottom: 1rem;
+            font-size: 1.75rem; font-weight: 700; margin-bottom: 1rem;
             text-align: center;
             background: linear-gradient(135deg, #fef08a, #fcd34d);
-            -webkit-background-clip: text;
-            background-clip: text;
-            color: transparent;
+            -webkit-background-clip: text; background-clip: text; color: transparent;
         }
-
-        .form-group {
-            margin-bottom: 1.25rem;
-        }
-
+        .form-group { margin-bottom: 1.25rem; }
         .form-group label {
-            display: block;
-            font-size: 0.8rem;
-            font-weight: 600;
-            color: #cbd5e1;
-            margin-bottom: 0.4rem;
-            margin-left: 0.5rem;
+            display: block; font-size: 0.8rem; font-weight: 600;
+            color: #cbd5e1; margin-bottom: 0.4rem; margin-left: 0.5rem;
         }
-
         .login-modal input {
-            width: 100%;
-            padding: 0.75rem 1rem;
+            width: 100%; padding: 0.75rem 1rem;
             background: rgba(15, 23, 42, 0.9);
-            border: 1.5px solid #334155;
-            border-radius: 2rem;
-            font-size: 0.9rem;
-            color: white;
+            border: 1.5px solid #334155; border-radius: 2rem;
+            font-size: 0.9rem; color: white;
         }
-
-        .login-modal input:focus {
-            outline: none;
-            border-color: #38bdf8;
-        }
-
-        .modal-buttons {
-            display: flex;
-            gap: 0.75rem;
-            margin-top: 1.5rem;
-        }
-
+        .login-modal input:focus { outline: none; border-color: #38bdf8; }
+        .modal-buttons { display: flex; gap: 0.75rem; margin-top: 1.5rem; }
         .modal-buttons button {
-            flex: 1;
-            padding: 0.75rem;
-            border-radius: 2rem;
-            font-weight: 700;
-            border: none;
-            cursor: pointer;
-            font-size: 0.85rem;
+            flex: 1; padding: 0.75rem; border-radius: 2rem;
+            font-weight: 700; border: none; cursor: pointer; font-size: 0.85rem;
         }
-
-        .modal-login-btn {
-            background: linear-gradient(95deg, #f59e0b, #d97706);
-            color: white;
-        }
-
-        .modal-cancel-btn {
-            background: #334155;
-            color: white;
-        }
-
+        .modal-login-btn { background: linear-gradient(95deg, #f59e0b, #d97706); color: white; }
+        .modal-cancel-btn { background: #334155; color: white; }
         .toast-message {
-            position: fixed;
-            bottom: 30px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #1e293b;
-            color: #facc15;
-            padding: 0.6rem 1.5rem;
-            border-radius: 3rem;
-            font-size: 0.8rem;
-            font-weight: 500;
-            z-index: 1100;
-            backdrop-filter: blur(12px);
-            border-left: 3px solid #facc15;
-            pointer-events: none;
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+            background: #1e293b; color: #facc15; padding: 0.6rem 1.5rem;
+            border-radius: 3rem; font-size: 0.8rem; font-weight: 500;
+            z-index: 1100; backdrop-filter: blur(12px);
+            border-left: 3px solid #facc15; pointer-events: none;
             animation: toastFade 2.2s ease forwards;
         }
-
         @keyframes toastFade {
             0% { opacity: 0; transform: translateX(-50%) translateY(20px); }
             15% { opacity: 1; transform: translateX(-50%) translateY(0); }
             85% { opacity: 1; transform: translateX(-50%) translateY(0); }
             100% { opacity: 0; transform: translateX(-50%) translateY(20px); }
         }
-
         @media (max-width: 480px) {
             body { padding: 12px; }
             .card { padding: 1.25rem; }
@@ -497,27 +250,27 @@
 
         <div class="server-status" id="serverStatus">
             <span class="status-badge badge-offline" id="statusLed"></span>
-            <span id="statusMessage">🔐 EMQX gateway offline</span>
+            <span id="statusMessage">🔐 Connecting to Flespi...</span>
         </div>
     </div>
 </div>
 
-<!-- Login Modal for EMQX Serverless -->
+<!-- Login Modal for Flespi -->
 <div id="loginModal" class="modal-overlay">
     <div class="login-modal">
-        <div class="header">🔐 EMQX Connect</div>
-        <div class="subhead" style="text-align: center; font-size: 0.8rem; margin-bottom: 1.5rem; color: #94a3b8;">Enter Device ID &amp; EMQX credentials</div>
+        <div class="header">🔐 Flespi Connect</div>
+        <div class="subhead" style="text-align: center; font-size: 0.8rem; margin-bottom: 1.5rem; color: #94a3b8;">Enter Device ID &amp; Flespi token</div>
         <div class="form-group">
             <label>📱 Device ID</label>
             <input type="text" id="modalDeviceId" placeholder="device-01" value="device-01" autocomplete="off">
         </div>
         <div class="form-group">
-            <label>👤 MQTT Username</label>
-            <input type="text" id="modalUserId" placeholder="device-01" autocomplete="off">
+            <label>🔑 Flespi Token (MQTT Username)</label>
+            <input type="text" id="modalUserId" placeholder="Flespi token" autocomplete="off">
         </div>
         <div class="form-group">
-            <label>🔒 MQTT Password</label>
-            <input type="password" id="modalPassword" placeholder="Password" autocomplete="off">
+            <label>🔒 MQTT Password (optional — flespi-তে খালি)</label>
+            <input type="password" id="modalPassword" placeholder="(empty)" autocomplete="off">
         </div>
         <div class="modal-buttons">
             <button class="modal-cancel-btn" id="cancelLoginBtn">Cancel</button>
@@ -527,38 +280,48 @@
 </div>
 
 <script>
-    // ======================= EMQX SERVERLESS CONFIG =======================
-    const EMQX_HOST = "le01387a.aka.ap-southeast-1.emqxsl.com";
-    const EMQX_WS_PORT = 8084;
-    const EMQX_WS_PATH = "/mqtt";
-    // =====================================================================
+    // ======================= FLESPI CONFIG =======================
+    const FLESPI_HOST = "mqtt.flespi.io";
+    const FLESPI_WS_PORT = 443;
+    // ============================================================
+
+    const DEFAULT_DEVICE_ID = "device-01";
+    const DEFAULT_USER = "hH6WB1C9Doci4VHJuXa1372gdPhpDbkerM4ZEwQiadM8ghAWnWyEBdmMXTUTXKZp";
+    const DEFAULT_PASS = "";   // flespi-তে পাসওয়ার্ড খালি
+
+    const CONNECT_TIMEOUT_SEC = 10;
+    const WATCHDOG_MS = 14000;
 
     let mqttClient = null;
     let isConnected = false;
+    let isConnecting = false;
     let reconnectTimer = null;
+    let reconnectAttempts = 0;
+    let connectWatchdog = null;
+
     let currentState = {
         fanEnabled: false,
         fanSpeed: 50,
         light1State: false,
         light2State: false
     };
-    let runtimeTopics = { statusTopic: "devices/device-01/status", controlTopic: "devices/device-01/control" };
+    let runtimeTopics = { statusTopic: "", controlTopic: "" };
     let currentDeviceId = "";
 
-    const showLoginBtn = document.getElementById('showLoginBtn');
-    const loginModal = document.getElementById('loginModal');
-    const modalDeviceId = document.getElementById('modalDeviceId');
-    const modalUserId = document.getElementById('modalUserId');
-    const modalPassword = document.getElementById('modalPassword');
+    const showLoginBtn    = document.getElementById('showLoginBtn');
+    const loginModal      = document.getElementById('loginModal');
+    const modalDeviceId   = document.getElementById('modalDeviceId');
+    const modalUserId     = document.getElementById('modalUserId');
+    const modalPassword   = document.getElementById('modalPassword');
     const confirmLoginBtn = document.getElementById('confirmLoginBtn');
-    const cancelLoginBtn = document.getElementById('cancelLoginBtn');
+    const cancelLoginBtn  = document.getElementById('cancelLoginBtn');
 
-    const fanOnBtn = document.getElementById('fanOnBtn');
+    const fanOnBtn  = document.getElementById('fanOnBtn');
     const fanOffBtn = document.getElementById('fanOffBtn');
     const fanSlider = document.getElementById('fanSpeedSlider');
-    const light1On = document.getElementById('light1OnBtn');
+    const light1On  = document.getElementById('light1OnBtn');
     const light1Off = document.getElementById('light1OffBtn');
-    const light2On = document.getElementById('light2OnBtn');
+    const light2On  = document.getElementById('light2OnBtn');
     const light2Off = document.getElementById('light2OffBtn');
 
     function showMessage(text, isError = false, duration = 2500) {
@@ -569,6 +332,24 @@
         toast.style.color = isError ? '#fecaca' : '#bef264';
         document.body.appendChild(toast);
         setTimeout(() => toast.remove(), duration);
+    }
+
+    function clearWatchdog() {
+        if (connectWatchdog) {
+            clearTimeout(connectWatchdog);
+            connectWatchdog = null;
+        }
+    }
+
+    function destroyClient() {
+        if (!mqttClient) return;
+        try {
+            const old = mqttClient;
+            old.onConnectionLost = null;
+            old.onMessageArrived = null;
+            if (old.isConnected()) old.disconnect();
+        } catch (e) {}
+        mqttClient = null;
     }
 
     function updateDashboardUI() {
@@ -619,21 +400,20 @@
 
     function enableControls(enabled) {
         const btns = [fanOnBtn, fanOffBtn, light1On, light1Off, light2On, light2Off];
-        btns.forEach(btn => { if(btn) btn.disabled = !enabled; });
+        btns.forEach(btn => { if (btn) btn.disabled = !enabled; });
         if (enabled && currentState.fanEnabled) fanSlider.disabled = false;
         else if (!enabled) fanSlider.disabled = true;
 
-        const loginHeaderBtn = document.getElementById('showLoginBtn');
         if (enabled) {
-            loginHeaderBtn.textContent = "🚪 Logout";
-            loginHeaderBtn.classList.remove('login-header-btn');
-            loginHeaderBtn.classList.add('logout-btn');
-            loginHeaderBtn.onclick = () => performLogout();
+            showLoginBtn.textContent = "🚪 Logout";
+            showLoginBtn.classList.remove('login-header-btn');
+            showLoginBtn.classList.add('logout-btn');
+            showLoginBtn.onclick = () => performLogout();
         } else {
-            loginHeaderBtn.textContent = "🔐 Login";
-            loginHeaderBtn.classList.remove('logout-btn');
-            loginHeaderBtn.classList.add('login-header-btn');
-            loginHeaderBtn.onclick = () => { loginModal.classList.add('active'); };
+            showLoginBtn.textContent = "🔐 Login";
+            showLoginBtn.classList.remove('logout-btn');
+            showLoginBtn.classList.add('login-header-btn');
+            showLoginBtn.onclick = () => { loginModal.classList.add('active'); };
         }
     }
 
@@ -642,10 +422,10 @@
         const statusSpan = document.getElementById('statusMessage');
         if (online) {
             led.className = 'status-badge badge-online';
-            statusSpan.innerText = msg || '🟢 EMQX link active';
+            statusSpan.innerText = msg || '🟢 Flespi link active';
         } else {
             led.className = 'status-badge badge-offline';
-            statusSpan.innerText = msg || '🔐 EMQX offline';
+            statusSpan.innerText = msg || '🔐 Flespi offline';
         }
     }
 
@@ -655,8 +435,8 @@
             if (payload.startsWith('{')) {
                 const data = JSON.parse(payload);
                 let changed = false;
-                if (typeof data.fanEnabled !== 'undefined') { currentState.fanEnabled = data.fanEnabled; changed = true; }
-                if (typeof data.fanSpeed !== 'undefined') { currentState.fanSpeed = data.fanSpeed; changed = true; }
+                if (typeof data.fanEnabled !== 'undefined')  { currentState.fanEnabled  = data.fanEnabled;  changed = true; }
+                if (typeof data.fanSpeed !== 'undefined')    { currentState.fanSpeed    = data.fanSpeed;    changed = true; }
                 if (typeof data.light1State !== 'undefined') { currentState.light1State = data.light1State; changed = true; }
                 if (typeof data.light2State !== 'undefined') { currentState.light2State = data.light2State; changed = true; }
                 if (changed) {
@@ -664,100 +444,154 @@
                     localStorage.setItem('deviceState', JSON.stringify(currentState));
                 }
             }
-        } catch(e) { console.warn("MQTT parse error", e); }
+        } catch (e) { console.warn("MQTT parse error", e); }
     }
 
-    function onConnectionLost() {
-        isConnected = false;
-        updateServerStatus(false, '🔴 Connection lost');
-        enableControls(false);
+    function scheduleReconnect() {
         if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectAttempts++;
+        const delay = reconnectAttempts <= 3 ? 2000 : (reconnectAttempts <= 6 ? 5000 : 10000);
+        console.log(`[MQTT] reconnect #${reconnectAttempts} in ${delay}ms`);
         reconnectTimer = setTimeout(() => {
-            if (runtimeTopics.statusTopic && runtimeTopics.controlTopic) establishConnection();
-        }, 4000);
+            reconnectTimer = null;
+            establishConnection();
+        }, delay);
+    }
+
+    function onConnectionLost(responseObject) {
+        console.warn("Connection lost:", responseObject);
+        isConnected = false;
+        isConnecting = false;
+        clearWatchdog();
+        updateServerStatus(false, '🔴 Connection lost — retrying...');
+        enableControls(false);
+        scheduleReconnect();
     }
 
     function sendCommand(cmd) {
-        if (!mqttClient || !isConnected) {
-            showMessage("Not connected. Please login.", true);
+        if (!mqttClient || !mqttClient.isConnected()) {
+            showMessage("Not connected. Please wait...", true);
             return false;
         }
         try {
-            let msg = new Paho.MQTT.Message(cmd);
+            const msg = new Paho.MQTT.Message(cmd);
             msg.destinationName = runtimeTopics.controlTopic;
+            msg.qos = 1;
             mqttClient.send(msg);
             return true;
-        } catch(e) {
+        } catch (e) {
             console.warn(e);
             return false;
         }
     }
 
     function establishConnection() {
+        if (isConnecting) return;
         if (!runtimeTopics.statusTopic || !runtimeTopics.controlTopic) return;
-        if (mqttClient) {
-            try { mqttClient.disconnect(); } catch(e) {}
-            mqttClient = null;
-        }
+        isConnecting = true;
+
+        clearWatchdog();
+        connectWatchdog = setTimeout(() => {
+            if (isConnecting) {
+                console.warn('[MQTT] watchdog timeout — forcing retry');
+                isConnecting = false;
+                destroyClient();
+                scheduleReconnect();
+            }
+        }, WATCHDOG_MS);
+
+        destroyClient();
+
         const clientId = "web_" + Math.random().toString(36).substring(2, 10);
-        mqttClient = new Paho.MQTT.Client(EMQX_HOST, EMQX_WS_PORT, clientId);
+
+        // flespi: host/port + useSSL + mqttVersion 4, কোনো path নেই
+        mqttClient = new Paho.MQTT.Client(FLESPI_HOST, FLESPI_WS_PORT, clientId);
         mqttClient.onMessageArrived = onMessageArrived;
         mqttClient.onConnectionLost = onConnectionLost;
 
-        const mqttUser = localStorage.getItem('emqxUser') || '';
-        const mqttPass = localStorage.getItem('emqxPass') || '';
+        const mqttUser = localStorage.getItem('flespiUser') || DEFAULT_USER;
+        const mqttPass = localStorage.getItem('flespiPass') || DEFAULT_PASS;
 
-        mqttClient.connect({
-            useSSL: true,
-            userName: mqttUser,
-            password: mqttPass,
-            path: EMQX_WS_PATH,
-            timeout: 8,
-            onSuccess: () => {
-                isConnected = true;
-                updateServerStatus(true, '🟢 EMQX connected');
-                mqttClient.subscribe(runtimeTopics.statusTopic, { qos: 0 });
-                sendCommand("REFRESH_STATE");
-                sendCommand("GET_STATUS");
-                showMessage("✅ Device state synchronized", false);
-                enableControls(true);
-                updateDashboardUI();
-            },
-            onFailure: (err) => {
-                console.warn("Connection failed", err);
-                isConnected = false;
-                updateServerStatus(false, '🔴 Connection failed');
-                enableControls(false);
-                if (reconnectTimer) clearTimeout(reconnectTimer);
-                reconnectTimer = setTimeout(() => establishConnection(), 5000);
-            }
-        });
+        updateServerStatus(false, '🔄 Connecting...');
+
+        try {
+            mqttClient.connect({
+                userName: mqttUser,
+                password: mqttPass,
+                useSSL: true,
+                mqttVersion: 4,
+                timeout: CONNECT_TIMEOUT_SEC,
+                keepAliveInterval: 30,
+                cleanSession: true,
+                onSuccess: () => {
+                    clearWatchdog();
+                    reconnectAttempts = 0;
+                    isConnected = true;
+                    isConnecting = false;
+                    updateServerStatus(true, '🟢 Flespi connected');
+
+                    mqttClient.subscribe(runtimeTopics.statusTopic, {
+                        qos: 0,
+                        onSuccess: () => {
+                            sendCommand("REFRESH_STATE");
+                            sendCommand("GET_STATUS");
+                            showMessage("✅ Device state synchronized", false);
+                        },
+                        onFailure: (err) => {
+                            console.warn("Subscribe failed:", err);
+                            showMessage("⚠️ Subscribe failed", true);
+                        }
+                    });
+
+                    enableControls(true);
+                    updateDashboardUI();
+                },
+                onFailure: (err) => {
+                    clearWatchdog();
+                    console.warn("Connection failed:", err);
+                    isConnected = false;
+                    isConnecting = false;
+                    const code = err && err.errorCode ? err.errorCode : '?';
+                    if (code === 4 || code === 5) {
+                        updateServerStatus(false, '🔴 Auth failed — check flespi token');
+                        showMessage("❌ MQTT Auth failed (rc " + code + ")", true, 4000);
+                    } else {
+                        updateServerStatus(false, '🔴 Connect failed (rc ' + code + ') — retrying...');
+                    }
+                    enableControls(false);
+                    scheduleReconnect();
+                }
+            });
+        } catch (e) {
+            clearWatchdog();
+            console.error("Connect exception:", e);
+            isConnecting = false;
+            scheduleReconnect();
+        }
     }
 
     function saveLoginCredentials(deviceId, userId, password) {
-        localStorage.setItem('emqxDeviceId', deviceId);
-        localStorage.setItem('emqxUser', userId);
-        localStorage.setItem('emqxPass', password);
+        localStorage.setItem('flespiDeviceId', deviceId);
+        localStorage.setItem('flespiUser', userId);
+        localStorage.setItem('flespiPass', password);
+        localStorage.removeItem('flespiLoggedOut');
     }
 
     function clearSavedCredentials() {
-        localStorage.removeItem('emqxDeviceId');
-        localStorage.removeItem('emqxUser');
-        localStorage.removeItem('emqxPass');
+        localStorage.removeItem('flespiDeviceId');
+        localStorage.removeItem('flespiUser');
+        localStorage.removeItem('flespiPass');
         localStorage.removeItem('deviceState');
     }
 
     function loadSavedCredentials() {
-        const deviceId = localStorage.getItem('emqxDeviceId');
-        const userId = localStorage.getItem('emqxUser');
-        const pwd = localStorage.getItem('emqxPass');
-        if (deviceId && userId && pwd) {
-            modalDeviceId.value = deviceId;
-            modalUserId.value = userId;
-            modalPassword.value = pwd;
-            return { deviceId, userId, pwd };
-        }
-        return null;
+        const deviceId = localStorage.getItem('flespiDeviceId') || DEFAULT_DEVICE_ID;
+        const userId   = localStorage.getItem('flespiUser')     || DEFAULT_USER;
+        const pwd      = localStorage.getItem('flespiPass');
+        modalDeviceId.value = deviceId;
+        modalUserId.value   = userId;
+        modalPassword.value = (pwd !== null) ? pwd : DEFAULT_PASS;
+        return { deviceId, userId, pwd: (pwd !== null ? pwd : DEFAULT_PASS) };
     }
 
     function loadDeviceState() {
@@ -767,77 +601,81 @@
                 const parsed = JSON.parse(savedState);
                 currentState = { ...currentState, ...parsed };
                 updateDashboardUI();
-            } catch(e) {}
+            } catch (e) {}
         }
     }
 
     function performLogin() {
         const deviceId = modalDeviceId.value.trim();
-        const userId = modalUserId.value.trim();
-        const pwd = modalPassword.value.trim();
-        if (!deviceId || !userId || !pwd) {
-            showMessage("Please enter Device ID, Username and Password", true);
+        const userId   = modalUserId.value.trim();
+        const pwd      = modalPassword.value.trim();   // খালি হতে পারে
+        if (!deviceId || !userId) {
+            showMessage("Please enter Device ID and Flespi token", true);
             return;
         }
         currentDeviceId = deviceId;
-        runtimeTopics.statusTopic = "devices/" + deviceId + "/status";
+        runtimeTopics.statusTopic  = "devices/" + deviceId + "/status";
         runtimeTopics.controlTopic = "devices/" + deviceId + "/control";
         saveLoginCredentials(deviceId, userId, pwd);
         loginModal.classList.remove('active');
-        showMessage("Connecting to EMQX...", false);
-        if (mqttClient) { try { mqttClient.disconnect(); } catch(e) {} }
-        mqttClient = null;
+
+        clearWatchdog();
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        reconnectAttempts = 0;
+
+        destroyClient();
         isConnected = false;
+        isConnecting = false;
         enableControls(false);
         updateServerStatus(false, '🔄 Connecting...');
         establishConnection();
     }
 
     function performLogout() {
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-        if (mqttClient && mqttClient.isConnected()) {
-            try { mqttClient.disconnect(); } catch(e) {}
-        }
-        mqttClient = null;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        clearWatchdog();
+        destroyClient();
         isConnected = false;
+        isConnecting = false;
         runtimeTopics = { statusTopic: "", controlTopic: "" };
         currentDeviceId = "";
         enableControls(false);
-        updateServerStatus(false, '🔐 EMQX gateway offline');
+        updateServerStatus(false, '🔐 Flespi gateway offline');
         currentState = { fanEnabled: false, fanSpeed: 50, light1State: false, light2State: false };
         updateDashboardUI();
         clearSavedCredentials();
+        localStorage.setItem('flespiLoggedOut', '1');
         showMessage("Logged out successfully", false);
     }
 
     function attemptAutoLogin() {
-        const saved = loadSavedCredentials();
-        if (saved) {
-            currentDeviceId = saved.deviceId;
-            runtimeTopics.statusTopic = "devices/" + saved.deviceId + "/status";
-            runtimeTopics.controlTopic = "devices/" + saved.deviceId + "/control";
-            establishConnection();
-        } else {
+        if (localStorage.getItem('flespiLoggedOut') === '1') {
             enableControls(false);
-            updateServerStatus(false, '🔐 EMQX gateway ready');
+            updateServerStatus(false, '🔐 Please login');
+            return;
         }
+        const saved = loadSavedCredentials();
+        currentDeviceId = saved.deviceId;
+        runtimeTopics.statusTopic  = "devices/" + saved.deviceId + "/status";
+        runtimeTopics.controlTopic = "devices/" + saved.deviceId + "/control";
+        establishConnection();
     }
 
     function attachControlEvents() {
-        fanOnBtn.onclick = () => { sendCommand('FAN_ON'); showMessage("Fan ON requested"); };
-        fanOffBtn.onclick = () => { sendCommand('FAN_OFF'); showMessage("Fan OFF requested"); };
+        fanOnBtn.onclick   = () => { sendCommand('FAN_ON');  showMessage("Fan ON requested"); };
+        fanOffBtn.onclick  = () => { sendCommand('FAN_OFF'); showMessage("Fan OFF requested"); };
         fanSlider.onchange = (e) => { sendCommand('SPEED_' + e.target.value); showMessage(`Speed ${e.target.value}%`); };
-        light1On.onclick = () => { sendCommand('L1_ON'); showMessage("Light 1 ON"); };
-        light1Off.onclick = () => { sendCommand('L1_OFF'); showMessage("Light 1 OFF"); };
-        light2On.onclick = () => { sendCommand('L2_ON'); showMessage("Light 2 ON"); };
-        light2Off.onclick = () => { sendCommand('L2_OFF'); showMessage("Light 2 OFF"); };
-        fanSlider.oninput = (e) => { document.getElementById('speedPercent').innerText = e.target.value + '%'; };
+        light1On.onclick   = () => { sendCommand('L1_ON');   showMessage("Light 1 ON"); };
+        light1Off.onclick  = () => { sendCommand('L1_OFF');  showMessage("Light 1 OFF"); };
+        light2On.onclick   = () => { sendCommand('L2_ON');   showMessage("Light 2 ON"); };
+        light2Off.onclick  = () => { sendCommand('L2_OFF');  showMessage("Light 2 OFF"); };
+        fanSlider.oninput  = (e) => { document.getElementById('speedPercent').innerText = e.target.value + '%'; };
     }
 
-    showLoginBtn.onclick = () => { loginModal.classList.add('active'); };
-    cancelLoginBtn.onclick = () => { loginModal.classList.remove('active'); };
+    showLoginBtn.onclick    = () => { loginModal.classList.add('active'); };
+    cancelLoginBtn.onclick  = () => { loginModal.classList.remove('active'); };
     confirmLoginBtn.onclick = performLogin;
-    loginModal.onclick = (e) => { if (e.target === loginModal) loginModal.classList.remove('active'); };
+    loginModal.onclick      = (e) => { if (e.target === loginModal) loginModal.classList.remove('active'); };
 
     window.addEventListener('load', () => {
         attachControlEvents();
