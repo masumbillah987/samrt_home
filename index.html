@@ -42,7 +42,6 @@
             z-index: 2;
         }
 
-        /* Glassmorphic cards */
         .card {
             background: rgba(18, 25, 45, 0.65);
             backdrop-filter: blur(16px);
@@ -57,7 +56,6 @@
             box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(56, 189, 248, 0.2);
         }
 
-        /* Centered header using flex */
         .dashboard-header {
             display: flex;
             justify-content: space-between;
@@ -67,7 +65,7 @@
 
         .header-left {
             flex: 1;
-            visibility: hidden; /* invisible spacer for balance */
+            visibility: hidden;
         }
 
         .brand-center {
@@ -133,7 +131,6 @@
             background: rgba(239, 68, 68, 0.9);
         }
 
-        /* Card titles */
         .card-title {
             font-size: 1.1rem;
             font-weight: 600;
@@ -146,7 +143,6 @@
             padding-left: 0.75rem;
         }
 
-        /* Fan area */
         .fan-container {
             display: flex;
             justify-content: center;
@@ -215,7 +211,6 @@
             box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
         }
 
-        /* Light items - simple Light 1, Light 2 */
         .light-item {
             background: rgba(15, 23, 42, 0.5);
             border-radius: 1.5rem;
@@ -240,7 +235,6 @@
             text-shadow: 0 0 6px #f59e0b;
         }
 
-        /* Slider */
         .slider-container {
             margin-top: 0.75rem;
             padding: 0.5rem 0;
@@ -273,7 +267,6 @@
             border: 2px solid white;
         }
 
-        /* Server status */
         .server-status {
             text-align: center;
             font-size: 0.75rem;
@@ -310,7 +303,6 @@
             50% { opacity: 0.6; transform: scale(1.2); }
         }
 
-        /* Modal */
         .modal-overlay {
             position: fixed;
             top: 0;
@@ -415,7 +407,6 @@
             color: white;
         }
 
-        /* Toast */
         .toast-message {
             position: fixed;
             bottom: 30px;
@@ -441,20 +432,6 @@
             100% { opacity: 0; transform: translateX(-50%) translateY(20px); }
         }
 
-        .spinner {
-            display: inline-block;
-            width: 12px;
-            height: 12px;
-            border: 2px solid rgba(255,255,255,0.3);
-            border-radius: 50%;
-            border-top-color: white;
-            animation: spin 0.6s linear infinite;
-        }
-
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
-
         @media (max-width: 480px) {
             body { padding: 12px; }
             .card { padding: 1.25rem; }
@@ -467,7 +444,6 @@
 
 <div class="container">
     <div id="dashboardView">
-        <!-- Centered header with SmarTech BD and small "pro" -->
         <div class="dashboard-header">
             <div class="header-left"></div>
             <div class="brand-center">
@@ -475,12 +451,10 @@
                 <div class="pro-badge">pro</div>
             </div>
             <div class="action-buttons">
-                <!-- Settings button removed as requested -->
                 <button class="icon-btn login-header-btn" id="showLoginBtn"> Login</button>
             </div>
         </div>
 
-        <!-- Fan Card -->
         <div class="card">
             <div class="card-title">🌀 Fan Commander</div>
             <div class="fan-container">
@@ -503,7 +477,6 @@
             </div>
         </div>
 
-        <!-- Lights Card with simple Light 1, Light 2 -->
         <div class="card">
             <div class="card-title">💡 Illumination Hub</div>
             <div class="light-item">
@@ -522,26 +495,29 @@
             </div>
         </div>
 
-        <!-- Server Status -->
         <div class="server-status" id="serverStatus">
             <span class="status-badge badge-offline" id="statusLed"></span>
-            <span id="statusMessage">🔐 Secure gateway offline</span>
+            <span id="statusMessage">🔐 EMQX gateway offline</span>
         </div>
     </div>
 </div>
 
-<!-- Login Modal -->
+<!-- Login Modal for EMQX Serverless -->
 <div id="loginModal" class="modal-overlay">
     <div class="login-modal">
-        <div class="header">🔐 Secure Access</div>
-        <div class="subhead" style="text-align: center; font-size: 0.8rem; margin-bottom: 1.5rem; color: #94a3b8;">Enter your credentials</div>
+        <div class="header">🔐 EMQX Connect</div>
+        <div class="subhead" style="text-align: center; font-size: 0.8rem; margin-bottom: 1.5rem; color: #94a3b8;">Enter Device ID &amp; EMQX credentials</div>
         <div class="form-group">
-            <label>👤 User ID</label>
-            <input type="text" id="modalUserId" placeholder="Your User ID" autocomplete="off">
+            <label>📱 Device ID</label>
+            <input type="text" id="modalDeviceId" placeholder="device-01" value="device-01" autocomplete="off">
         </div>
         <div class="form-group">
-            <label>🔒 Password</label>
-            <input type="text" id="modalPassword" placeholder="Password" autocomplete="off">
+            <label>👤 MQTT Username</label>
+            <input type="text" id="modalUserId" placeholder="device-01" autocomplete="off">
+        </div>
+        <div class="form-group">
+            <label>🔒 MQTT Password</label>
+            <input type="password" id="modalPassword" placeholder="Password" autocomplete="off">
         </div>
         <div class="modal-buttons">
             <button class="modal-cancel-btn" id="cancelLoginBtn">Cancel</button>
@@ -551,7 +527,12 @@
 </div>
 
 <script>
-    // ======================= MQTT & STATE =======================
+    // ======================= EMQX SERVERLESS CONFIG =======================
+    const EMQX_HOST = "le01387a.aka.ap-southeast-1.emqxsl.com";
+    const EMQX_WS_PORT = 8084;
+    const EMQX_WS_PATH = "/mqtt";
+    // =====================================================================
+
     let mqttClient = null;
     let isConnected = false;
     let reconnectTimer = null;
@@ -562,10 +543,11 @@
         light2State: false
     };
     let runtimeTopics = { statusTopic: "", controlTopic: "" };
+    let currentDeviceId = "";
 
-    // DOM elements
     const showLoginBtn = document.getElementById('showLoginBtn');
     const loginModal = document.getElementById('loginModal');
+    const modalDeviceId = document.getElementById('modalDeviceId');
     const modalUserId = document.getElementById('modalUserId');
     const modalPassword = document.getElementById('modalPassword');
     const confirmLoginBtn = document.getElementById('confirmLoginBtn');
@@ -579,7 +561,6 @@
     const light2On = document.getElementById('light2OnBtn');
     const light2Off = document.getElementById('light2OffBtn');
 
-    // Simple toast notification
     function showMessage(text, isError = false, duration = 2500) {
         const toast = document.createElement('div');
         toast.className = 'toast-message';
@@ -590,7 +571,6 @@
         setTimeout(() => toast.remove(), duration);
     }
 
-    // Update UI based on currentState
     function updateDashboardUI() {
         const fanIcon = document.getElementById('fanIcon');
         const fanStatusSpan = document.getElementById('fanStatusText');
@@ -637,7 +617,6 @@
         }
     }
 
-    // Enable/disable control buttons
     function enableControls(enabled) {
         const btns = [fanOnBtn, fanOffBtn, light1On, light1Off, light2On, light2Off];
         btns.forEach(btn => { if(btn) btn.disabled = !enabled; });
@@ -663,14 +642,13 @@
         const statusSpan = document.getElementById('statusMessage');
         if (online) {
             led.className = 'status-badge badge-online';
-            statusSpan.innerText = msg || '🟢 Secure link active';
+            statusSpan.innerText = msg || '🟢 EMQX link active';
         } else {
             led.className = 'status-badge badge-offline';
-            statusSpan.innerText = msg || '🔐 Gateway offline';
+            statusSpan.innerText = msg || '🔐 EMQX offline';
         }
     }
 
-    // MQTT message handler
     function onMessageArrived(message) {
         try {
             const payload = message.payloadString;
@@ -699,7 +677,6 @@
         }, 4000);
     }
 
-    // Send command over MQTT
     function sendCommand(cmd) {
         if (!mqttClient || !isConnected) {
             showMessage("Not connected. Please login.", true);
@@ -710,32 +687,36 @@
             msg.destinationName = runtimeTopics.controlTopic;
             mqttClient.send(msg);
             return true;
-        } catch(e) { 
+        } catch(e) {
             console.warn(e);
             return false;
         }
     }
 
-    // Establish MQTT connection with stored credentials
     function establishConnection() {
         if (!runtimeTopics.statusTopic || !runtimeTopics.controlTopic) return;
         if (mqttClient) {
             try { mqttClient.disconnect(); } catch(e) {}
             mqttClient = null;
         }
-        const clientId = "ctrl_" + Math.random().toString(36).substring(2, 10);
-        mqttClient = new Paho.MQTT.Client("broker.hivemq.com", 8884, clientId);
+        const clientId = "web_" + Math.random().toString(36).substring(2, 10);
+        mqttClient = new Paho.MQTT.Client(EMQX_HOST, EMQX_WS_PORT, clientId);
         mqttClient.onMessageArrived = onMessageArrived;
         mqttClient.onConnectionLost = onConnectionLost;
 
+        const mqttUser = localStorage.getItem('emqxUser') || '';
+        const mqttPass = localStorage.getItem('emqxPass') || '';
+
         mqttClient.connect({
             useSSL: true,
+            userName: mqttUser,
+            password: mqttPass,
+            path: EMQX_WS_PATH,
             timeout: 8,
             onSuccess: () => {
                 isConnected = true;
-                updateServerStatus(true, '🟢 Secure link active');
+                updateServerStatus(true, '🟢 EMQX connected');
                 mqttClient.subscribe(runtimeTopics.statusTopic, { qos: 0 });
-                // Request initial device state
                 sendCommand("REFRESH_STATE");
                 sendCommand("GET_STATUS");
                 showMessage("✅ Device state synchronized", false);
@@ -753,24 +734,28 @@
         });
     }
 
-    function saveLoginCredentials(userId, password) {
-        localStorage.setItem('smartHomeUserId', userId);
-        localStorage.setItem('smartHomePassword', password);
+    function saveLoginCredentials(deviceId, userId, password) {
+        localStorage.setItem('emqxDeviceId', deviceId);
+        localStorage.setItem('emqxUser', userId);
+        localStorage.setItem('emqxPass', password);
     }
 
     function clearSavedCredentials() {
-        localStorage.removeItem('smartHomeUserId');
-        localStorage.removeItem('smartHomePassword');
+        localStorage.removeItem('emqxDeviceId');
+        localStorage.removeItem('emqxUser');
+        localStorage.removeItem('emqxPass');
         localStorage.removeItem('deviceState');
     }
 
     function loadSavedCredentials() {
-        const userId = localStorage.getItem('smartHomeUserId');
-        const pwd = localStorage.getItem('smartHomePassword');
-        if (userId && pwd) {
+        const deviceId = localStorage.getItem('emqxDeviceId');
+        const userId = localStorage.getItem('emqxUser');
+        const pwd = localStorage.getItem('emqxPass');
+        if (deviceId && userId && pwd) {
+            modalDeviceId.value = deviceId;
             modalUserId.value = userId;
             modalPassword.value = pwd;
-            return { userId, pwd };
+            return { deviceId, userId, pwd };
         }
         return null;
     }
@@ -787,17 +772,19 @@
     }
 
     function performLogin() {
+        const deviceId = modalDeviceId.value.trim();
         const userId = modalUserId.value.trim();
         const pwd = modalPassword.value.trim();
-        if (!userId || !pwd) {
-            showMessage("Please enter User ID and Password", true);
+        if (!deviceId || !userId || !pwd) {
+            showMessage("Please enter Device ID, Username and Password", true);
             return;
         }
-        runtimeTopics.statusTopic = userId;
-        runtimeTopics.controlTopic = pwd;
-        saveLoginCredentials(userId, pwd);
+        currentDeviceId = deviceId;
+        runtimeTopics.statusTopic = "devices/" + deviceId + "/status";
+        runtimeTopics.controlTopic = "devices/" + deviceId + "/control";
+        saveLoginCredentials(deviceId, userId, pwd);
         loginModal.classList.remove('active');
-        showMessage("Connecting to secure gateway...", false);
+        showMessage("Connecting to EMQX...", false);
         if (mqttClient) { try { mqttClient.disconnect(); } catch(e) {} }
         mqttClient = null;
         isConnected = false;
@@ -814,29 +801,28 @@
         mqttClient = null;
         isConnected = false;
         runtimeTopics = { statusTopic: "", controlTopic: "" };
+        currentDeviceId = "";
         enableControls(false);
-        updateServerStatus(false, '🔐 Gateway offline');
-        // Reset to default state
+        updateServerStatus(false, '🔐 EMQX gateway offline');
         currentState = { fanEnabled: false, fanSpeed: 50, light1State: false, light2State: false };
         updateDashboardUI();
         clearSavedCredentials();
         showMessage("Logged out successfully", false);
     }
 
-    // Auto-login attempt on page load
     function attemptAutoLogin() {
         const saved = loadSavedCredentials();
         if (saved) {
-            runtimeTopics.statusTopic = saved.userId;
-            runtimeTopics.controlTopic = saved.pwd;
+            currentDeviceId = saved.deviceId;
+            runtimeTopics.statusTopic = "devices/" + saved.deviceId + "/status";
+            runtimeTopics.controlTopic = "devices/" + saved.deviceId + "/control";
             establishConnection();
         } else {
             enableControls(false);
-            updateServerStatus(false, '🔐 Secure gateway ready');
+            updateServerStatus(false, '🔐 EMQX gateway ready');
         }
     }
 
-    // Event bindings for fan, lights, and slider controls
     function attachControlEvents() {
         fanOnBtn.onclick = () => { sendCommand('FAN_ON'); showMessage("Fan ON requested"); };
         fanOffBtn.onclick = () => { sendCommand('FAN_OFF'); showMessage("Fan OFF requested"); };
@@ -845,18 +831,14 @@
         light1Off.onclick = () => { sendCommand('L1_OFF'); showMessage("Light 1 OFF"); };
         light2On.onclick = () => { sendCommand('L2_ON'); showMessage("Light 2 ON"); };
         light2Off.onclick = () => { sendCommand('L2_OFF'); showMessage("Light 2 OFF"); };
-        
-        // Live speed display while sliding
         fanSlider.oninput = (e) => { document.getElementById('speedPercent').innerText = e.target.value + '%'; };
     }
 
-    // Modal and UI init
     showLoginBtn.onclick = () => { loginModal.classList.add('active'); };
     cancelLoginBtn.onclick = () => { loginModal.classList.remove('active'); };
     confirmLoginBtn.onclick = performLogin;
     loginModal.onclick = (e) => { if (e.target === loginModal) loginModal.classList.remove('active'); };
 
-    // Initialization
     window.addEventListener('load', () => {
         attachControlEvents();
         loadDeviceState();
