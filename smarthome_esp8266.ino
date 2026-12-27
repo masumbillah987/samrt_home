@@ -5,11 +5,11 @@
 #include <IRremoteESP8266.h>
 #include <IRrecv.h>
 #include <IRutils.h>
-#include <ESPAsyncTCP.h>
-#include <AsyncMqttClient.h>
+#include <PubSubClient.h>
+#include <WiFiClientSecure.h>
 #include <user_interface.h>
 
-// ========== US_TO_RTC_TIMER_TICKS ম্যাক্রো ডিফাইন (ESP8266 Timer1 এর জন্য) ==========
+// ========== US_TO_RTC_TIMER_TICKS ম্যাক্রো ==========
 #ifndef US_TO_RTC_TIMER_TICKS
 #define US_TO_RTC_TIMER_TICKS(us) ((us) * (F_CPU / 1000000L) / 16)
 #endif
@@ -20,9 +20,11 @@
 #define WIFI_PASS_ADDR 32
 #define STATE_DATA_ADDR 64
 #define IR_CONFIG_ADDR 128
-#define MQTT_CONFIG_ADDR 200
+#define MQTT_CONFIG_ADDR 520        // ✅ সরানো হয়েছে: টোকেনের জন্য জায়গা (আগে 200)
 #define WIFI_SAFE_ADDR 500
 #define MEMORY_SAVE_ADDR 501
+#define MQTT_CFG_VERSION_ADDR 502
+#define MQTT_CFG_VERSION 4          // ✅ বাড়ানো হয়েছে: পুরোনো EMQX কনফিগ ওভাররাইট হবে
 
 char wifi_ssid[32];
 char wifi_pass[32];
@@ -31,7 +33,7 @@ char wifi_pass[32];
 struct MQTTConfig {
   char host[64];
   uint16_t port;
-  char user[32];
+  char user[96];                    // ✅ 32 → 96: flespi টোকেন (64 অক্ষর) ধরবে
   char pass[32];
   char statusTopic[64];
   char controlTopic[64];
@@ -68,20 +70,32 @@ const char* ap_pass = "12345678";
 #define LIGHT1_PIN D2
 #define LIGHT2_PIN D8
 
-// ===== বাটন পিন (ইনপুট, ইন্টার্নাল পুল-আপ) =====
-// আপনার টেস্টিং কোড অনুযায়ী পিন ডিফাইন
-#define BTN_FAN_ON D7       // ফ্যান চালু/বন্ধ টগল
-#define BTN_SPEED_UP D3     // গতি বাড়ান
-#define BTN_SPEED_DOWN D4   // গতি কমান
-#define BTN_LIGHT1 3        // লাইট ১ টগল (RX)
-#define BTN_LIGHT2 1        // লাইট ২ টগল (TX)
+#define BTN_FAN_ON D0
+#define BTN_SPEED_UP D3
+#define BTN_SPEED_DOWN D4
+#define BTN_LIGHT1 3
+#define BTN_LIGHT2 1
+
+// ===== TRIAC / ZERO-CROSS (DYNAMIC) =====
+const int MIN_DELAY = 1500;
+const int OFF_DELAY = 20000;
+const int PULSE_US  = 25;
+
+volatile uint32_t measuredHalfCycle = 10000;
+volatile uint32_t lastZCTime        = 0;
+
+int ICACHE_RAM_ATTR getMaxDelay() {
+  uint32_t hc = measuredHalfCycle;
+  int m = (int)((hc * 80UL) / 100UL);
+  if (m > 8500) m = 8500;
+  if (m < 2500) m = 2500;
+  return m;
+}
 
 // ===== SPEED =====
-volatile int delayMicros = 5000;
-volatile int effectiveDelayMicros = 5000;
-const int MIN_DELAY = 0;
-const int MAX_DELAY = 4000;
-bool fanEnabled = false;
+volatile int delayMicros          = 2500;
+volatile int effectiveDelayMicros = OFF_DELAY;
+volatile bool fanEnabled          = false;
 
 // ===== LIGHT STATES =====
 bool light1State = false;
@@ -110,8 +124,9 @@ decode_results results;
 // ===== SERVER =====
 ESP8266WebServer server(80);
 
-// ===== MQTT CLIENT =====
-AsyncMqttClient mqttClient;
+// ===== MQTT CLIENT (flespi + TLS) =====
+WiFiClientSecure espClient;
+PubSubClient mqttClient(espClient);
 unsigned long lastMqttRetryTime = 0;
 const unsigned long MQTT_RETRY_INTERVAL = 5000;
 bool mqttConnected = false;
@@ -123,6 +138,8 @@ unsigned long lastMDNSUpdateTime = 0;
 const unsigned long MDNS_UPDATE_INTERVAL = 1000;
 unsigned long lastButtonCheckTime = 0;
 const unsigned long BUTTON_CHECK_INTERVAL = 20;
+unsigned long lastClampTime = 0;
+const unsigned long CLAMP_INTERVAL = 1000;
 
 // ===== MEMORY SAVE FEATURE =====
 bool memorySaveEnabled = false;
@@ -137,7 +154,7 @@ bool resetPending = false;
 unsigned long resetStartTime = 0;
 const unsigned long RESET_DELAY_MS = 500;
 
-// ===== বাটন স্টেট ট্র্যাকিং - সহজ পদ্ধতি =====
+// ===== বাটন স্টেট ট্র্যাকিং =====
 bool lastBtnFanOn = HIGH;
 bool lastBtnSpeedUp = HIGH;
 bool lastBtnSpeedDown = HIGH;
@@ -149,7 +166,8 @@ const unsigned long DEBOUNCE_DELAY = 50;
 // ===== CLAMP FUNCTION =====
 void clampDelayMicros() {
   if (delayMicros < MIN_DELAY) delayMicros = MIN_DELAY;
-  if (delayMicros > MAX_DELAY) delayMicros = MAX_DELAY;
+  int maxD = getMaxDelay();
+  if (delayMicros > maxD) delayMicros = maxD;
 }
 
 // Forward declarations
@@ -188,32 +206,41 @@ uint32_t calculateIRChecksum(IRConfigData& data) {
 
 uint32_t calculateMQTTChecksum(MQTTConfig& data) {
   uint32_t sum = 0;
-  for (int i = 0; i < 64; i++) sum += data.host[i];
+  for (int i = 0; i < (int)sizeof(data.host); i++) sum += data.host[i];
   sum += data.port;
-  for (int i = 0; i < 32; i++) sum += data.user[i];
-  for (int i = 0; i < 32; i++) sum += data.pass[i];
-  for (int i = 0; i < 64; i++) sum += data.statusTopic[i];
-  for (int i = 0; i < 64; i++) sum += data.controlTopic[i];
+  for (int i = 0; i < (int)sizeof(data.user); i++) sum += data.user[i];   // ✅ 96 বাইট
+  for (int i = 0; i < (int)sizeof(data.pass); i++) sum += data.pass[i];
+  for (int i = 0; i < (int)sizeof(data.statusTopic); i++) sum += data.statusTopic[i];
+  for (int i = 0; i < (int)sizeof(data.controlTopic); i++) sum += data.controlTopic[i];
   return sum * 13;
 }
 
 // ===== LOAD / SAVE MQTT CONFIG =====
+void saveMQTTConfig() {
+  mqttConfig.checksum = calculateMQTTChecksum(mqttConfig);
+  for (int i = 0; i < sizeof(MQTTConfig); i++) {
+    EEPROM.write(MQTT_CONFIG_ADDR + i, ((byte*)&mqttConfig)[i]);
+  }
+  EEPROM.commit();
+}
+
 void loadMQTTConfig() {
   for (int i = 0; i < sizeof(MQTTConfig); i++) {
     ((byte*)&mqttConfig)[i] = EEPROM.read(MQTT_CONFIG_ADDR + i);
   }
   uint32_t calc = calculateMQTTChecksum(mqttConfig);
-  if (calc != mqttConfig.checksum) {
-    strcpy(mqttConfig.host, "broker.hivemq.com");
-    mqttConfig.port = 1883;
-    strcpy(mqttConfig.user, "Masum_Home");
-    strcpy(mqttConfig.pass, "12345678");
-    strcpy(mqttConfig.statusTopic, "1712674082/status");
-    strcpy(mqttConfig.controlTopic, "1712674082/control");
-    mqttConfig.checksum = calculateMQTTChecksum(mqttConfig);
-    for (int i = 0; i < sizeof(MQTTConfig); i++) {
-      EEPROM.write(MQTT_CONFIG_ADDR + i, ((byte*)&mqttConfig)[i]);
-    }
+  byte ver = EEPROM.read(MQTT_CFG_VERSION_ADDR);
+  if (calc != mqttConfig.checksum || ver != MQTT_CFG_VERSION) {
+    memset(&mqttConfig, 0, sizeof(mqttConfig));
+    // ===== flespi ডিফল্ট =====
+    strcpy(mqttConfig.host, "mqtt.flespi.io");
+    mqttConfig.port = 8883;
+    strcpy(mqttConfig.user, "hH6WB1C9Doci4VHJuXa1372gdPhpDbkerM4ZEwQiadM8ghAWnWyEBdmMXTUTXKZp");
+    mqttConfig.pass[0] = 0;   // flespi-তে পাসওয়ার্ড খালি
+    strcpy(mqttConfig.statusTopic, "devices/device-01/status");
+    strcpy(mqttConfig.controlTopic, "devices/device-01/control");
+    saveMQTTConfig();
+    EEPROM.write(MQTT_CFG_VERSION_ADDR, MQTT_CFG_VERSION);
     EEPROM.commit();
   }
 }
@@ -223,22 +250,20 @@ void loadState() {
     ((byte*)&stateData)[i] = EEPROM.read(STATE_DATA_ADDR + i);
   }
   uint32_t calc = calculateChecksum(stateData);
-  
   if (memorySaveEnabled && calc == stateData.checksum) {
     delayMicros = stateData.delayMicros;
     clampDelayMicros();
-    effectiveDelayMicros = delayMicros;
     fanEnabled = stateData.fanEnabled;
     light1State = stateData.light1State;
     light2State = stateData.light2State;
   } else {
-    delayMicros = 5000;
+    delayMicros = 2500;
     clampDelayMicros();
-    effectiveDelayMicros = delayMicros;
     fanEnabled = false;
     light1State = false;
     light2State = false;
   }
+  effectiveDelayMicros = fanEnabled ? delayMicros : OFF_DELAY;
 }
 
 void triggerStateStorage() {
@@ -249,25 +274,7 @@ void triggerStateStorage() {
 void commitStateIfPending() {
   if (stateSavePending && (millis() - lastStateChangeTime >= EEPROM_WRITE_DELAY)) {
     stateSavePending = false;
-    StateData newData;
-    newData.delayMicros = delayMicros;
-    newData.fanEnabled = fanEnabled;
-    newData.light1State = light1State;
-    newData.light2State = light2State;
-    newData.checksum = calculateChecksum(newData);
-    bool changed = false;
-    for (int i = 0; i < sizeof(StateData); i++) {
-      byte oldByte = EEPROM.read(STATE_DATA_ADDR + i);
-      byte newByte = ((byte*)&newData)[i];
-      if (oldByte != newByte) {
-        EEPROM.write(STATE_DATA_ADDR + i, newByte);
-        changed = true;
-      }
-    }
-    if (changed) {
-      EEPROM.commit();
-      memcpy(&stateData, &newData, sizeof(StateData));
-    }
+    saveStateToEEPROM();
   }
 }
 
@@ -369,47 +376,57 @@ void applySavedStates() {
   digitalWrite(LIGHT2_PIN, light2State ? HIGH : LOW);
 }
 
-// ===== UPDATE EFFECTIVE DELAY =====
+// ===== updateEffectiveDelay =====
 void updateEffectiveDelay() {
-  if (!fanEnabled) {
-    effectiveDelayMicros = MAX_DELAY;
-    return;
+  noInterrupts();
+  if (fanEnabled) {
+    int maxD = getMaxDelay();
+    if (delayMicros > maxD) delayMicros = maxD;
+    if (delayMicros < MIN_DELAY) delayMicros = MIN_DELAY;
+    effectiveDelayMicros = delayMicros;
+  } else {
+    effectiveDelayMicros = OFF_DELAY;
   }
-  effectiveDelayMicros = delayMicros;
+  interrupts();
 }
 
-// ====== হার্ডওয়্যার টাইমার (Timer1) দিয়ে ট্রায়াক নিয়ন্ত্রণ ======
+// ===== TRIAC CONTROL =====
 volatile bool timerArmed = false;
 
 void ICACHE_RAM_ATTR onTimerISR() {
   digitalWrite(TRIAC_PIN, HIGH);
-  delayMicroseconds(50);
+  delayMicroseconds(PULSE_US);
   digitalWrite(TRIAC_PIN, LOW);
   timer1_disable();
   timerArmed = false;
 }
 
 void ICACHE_RAM_ATTR zcISR() {
-  if (!fanEnabled) {
-    if (timerArmed) {
-      timer1_disable();
-      timerArmed = false;
+  uint32_t now = system_get_time();
+  if (lastZCTime != 0) {
+    uint32_t diff = now - lastZCTime;
+    if (diff > 3000 && diff < 15000) {
+      measuredHalfCycle = (measuredHalfCycle * 3 + diff) / 4;
     }
+  }
+  lastZCTime = now;
+
+  int d = effectiveDelayMicros;
+  if (!fanEnabled || d >= OFF_DELAY) {
+    if (timerArmed) { timer1_disable(); timerArmed = false; }
     digitalWrite(TRIAC_PIN, LOW);
     return;
   }
 
-  if (effectiveDelayMicros >= MAX_DELAY) {
-    if (timerArmed) {
-      timer1_disable();
-      timerArmed = false;
-    }
+  int maxD = getMaxDelay();
+  if (d > maxD) {
+    if (timerArmed) { timer1_disable(); timerArmed = false; }
     digitalWrite(TRIAC_PIN, LOW);
     return;
   }
 
   if (timerArmed) timer1_disable();
-  timer1_write(US_TO_RTC_TIMER_TICKS(effectiveDelayMicros));
+  timer1_write(US_TO_RTC_TIMER_TICKS(d));
   timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
   timerArmed = true;
 }
@@ -418,8 +435,9 @@ void ICACHE_RAM_ATTR zcISR() {
 String getStateJSON() {
   int percent = 0;
   if (fanEnabled) {
-    int safeDelay = constrain(effectiveDelayMicros, MIN_DELAY, MAX_DELAY);
-    percent = map(safeDelay, MAX_DELAY, MIN_DELAY, 0, 100);
+    int maxD = getMaxDelay();
+    int safeDelay = constrain(effectiveDelayMicros, MIN_DELAY, maxD);
+    percent = map(safeDelay, maxD, MIN_DELAY, 0, 100);
   }
   String json = "{";
   json += "\"fanEnabled\":" + String(fanEnabled ? "true" : "false") + ",";
@@ -433,8 +451,9 @@ String getStateJSON() {
 void sendLongPollResponse(bool changed) {
   int percent = 0;
   if (fanEnabled) {
-    int safeDelay = constrain(effectiveDelayMicros, MIN_DELAY, MAX_DELAY);
-    percent = map(safeDelay, MAX_DELAY, MIN_DELAY, 0, 100);
+    int maxD = getMaxDelay();
+    int safeDelay = constrain(effectiveDelayMicros, MIN_DELAY, maxD);
+    percent = map(safeDelay, maxD, MIN_DELAY, 0, 100);
   }
   String json = "{";
   json += "\"fanEnabled\":" + String(fanEnabled ? "true" : "false") + ",";
@@ -447,25 +466,23 @@ void sendLongPollResponse(bool changed) {
   hasPendingLongPoll = false;
 }
 
+// ===== MQTT PUBLISH =====
 void publishMqttStatus() {
   if (mqttClient.connected()) {
-    mqttClient.publish(mqttConfig.statusTopic, 1, false, getStateJSON().c_str());
+    mqttClient.publish(mqttConfig.statusTopic, getStateJSON().c_str(), true);
   }
 }
 
-// ===== বাটন হ্যান্ডলিং - সহজ পদ্ধতি =====
+// ===== বাটন হ্যান্ডলিং =====
 void handleButtons() {
-  // বর্তমান বাটন স্টেট পড়া (LOW = চাপা হয়েছে কারণ INPUT_PULLUP)
   bool readingFanOn = digitalRead(BTN_FAN_ON);
   bool readingSpeedUp = digitalRead(BTN_SPEED_UP);
   bool readingSpeedDown = digitalRead(BTN_SPEED_DOWN);
   bool readingLight1 = digitalRead(BTN_LIGHT1);
   bool readingLight2 = digitalRead(BTN_LIGHT2);
 
-  // ডিবাউন্স চেক
   if (millis() - lastDebounceTime > DEBOUNCE_DELAY) {
-    
-    // --- D7: ফ্যান চালু/বন্ধ টগল ---
+
     if (readingFanOn == LOW && lastBtnFanOn == HIGH) {
       fanEnabled = !fanEnabled;
       updateEffectiveDelay();
@@ -474,7 +491,6 @@ void handleButtons() {
       publishMqttStatus();
     }
 
-    // --- D3: গতি বাড়ান ---
     if (readingSpeedUp == LOW && lastBtnSpeedUp == HIGH) {
       if (fanEnabled && delayMicros > MIN_DELAY) {
         delayMicros -= 500;
@@ -486,9 +502,8 @@ void handleButtons() {
       }
     }
 
-    // --- D4: গতি কমান ---
     if (readingSpeedDown == LOW && lastBtnSpeedDown == HIGH) {
-      if (fanEnabled && delayMicros < MAX_DELAY) {
+      if (fanEnabled && delayMicros < getMaxDelay()) {
         delayMicros += 500;
         clampDelayMicros();
         updateEffectiveDelay();
@@ -498,7 +513,6 @@ void handleButtons() {
       }
     }
 
-    // --- RX (GPIO3): লাইট ১ টগল ---
     if (readingLight1 == LOW && lastBtnLight1 == HIGH) {
       light1State = !light1State;
       digitalWrite(LIGHT1_PIN, light1State ? HIGH : LOW);
@@ -507,7 +521,6 @@ void handleButtons() {
       publishMqttStatus();
     }
 
-    // --- TX (GPIO1): লাইট ২ টগল ---
     if (readingLight2 == LOW && lastBtnLight2 == HIGH) {
       light2State = !light2State;
       digitalWrite(LIGHT2_PIN, light2State ? HIGH : LOW);
@@ -516,7 +529,6 @@ void handleButtons() {
       publishMqttStatus();
     }
 
-    // সর্বশেষ স্টেট সংরক্ষণ
     lastBtnFanOn = readingFanOn;
     lastBtnSpeedUp = readingSpeedUp;
     lastBtnSpeedDown = readingSpeedDown;
@@ -532,11 +544,11 @@ String wifiPage() {
 }
 
 String remotePage() {
-  return "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'><style>*{margin:0;padding:0;box-sizing:border-box;}body{background:#0f172a;font-family:'Segoe UI',Arial,sans-serif;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;}.card{background:#1e293b;border-radius:18px;padding:25px;width:100%;max-width:400px;box-shadow:0 8px 32px rgba(0,0,0,0.4);}.title{font-size:22px;font-weight:bold;text-align:center;margin-bottom:5px;color:#60a5fa;}.desc{font-size:13px;color:#a3e635;text-align:center;margin-bottom:15px;font-weight:600;}.input-wrapper{position:relative;margin-bottom:12px;}input{width:100%;padding:10px;margin:4px 0 0 0;border:2px solid #334155;background:#0f172a;border-radius:10px;font-size:14px;color:#fff;font-family:monospace;}input:focus{outline:none;border-color:#3b82f6;}.focused-field{border-color:#22c55e !important;box-shadow:0 0 10px rgba(34,197,94,0.3);}label{display:block;font-weight:600;font-size:13px;color:#e2e8f0;}button{width:100%;padding:12px;background:#8b5cf6;color:white;border:none;border-radius:10px;margin-top:10px;cursor:pointer;}.back-btn{background:#475569;margin-top:8px;}.master-btn{background:#ef4444;margin-top:15px;}.popup{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#22c55e;color:white;padding:12px 24px;border-radius:8px;font-weight:bold;box-shadow:0 4px 12px rgba(0,0,0,0.3);z-index:1000;animation:fadeInOut 2s ease-in-out;}@keyframes fadeInOut{0%{opacity:0;top:0;}15%{opacity:1;top:20px;}85%{opacity:1;top:20px;}100%{opacity:0;top:0;}}</style><script>let activeInputId='ft';function setTarget(id){document.querySelectorAll('input').forEach(el=>el.classList.remove('focused-field'));activeInputId=id;document.getElementById(id).classList.add('focused-field');}async function poolLiveRemoteCodes(){while(true){try{let res=await fetch('/api/get_live_ir');if(res.ok){let data=await res.json();if(data.captured&&data.code!=='0x0'){document.getElementById(activeInputId).value=data.code;}}}catch(e){}await new Promise(r=>setTimeout(r,300));}}let masterClicks=0;let masterTimer=null;function masterKeyClick(){masterClicks++;if(masterClicks===1){masterTimer=setTimeout(()=>{masterClicks=0;},5000);}if(masterClicks>=3){clearTimeout(masterTimer);masterClicks=0;if(confirm('RESET all settings except MQTT?')){fetch('/api/masterreset').then(()=>{alert('Device rebooting...');setTimeout(()=>{location.href='/';},2000);});}}}function showPopup(message){let popup=document.createElement('div');popup.className='popup';popup.textContent=message;document.body.appendChild(popup);setTimeout(()=>{popup.remove();},2000);}async function saveRemoteConfig(event){event.preventDefault();let formData=new FormData(document.getElementById('remoteForm'));let ft=document.getElementById('ft').value;let su=document.getElementById('su').value;let sd=document.getElementById('sd').value;let l1=document.getElementById('l1').value;let l2=document.getElementById('l2').value;let response=await fetch('/save_remote?ft='+encodeURIComponent(ft)+'&su='+encodeURIComponent(su)+'&sd='+encodeURIComponent(sd)+'&l1='+encodeURIComponent(l1)+'&l2='+encodeURIComponent(l2),{method:'GET'});if(response.ok){showPopup(' IR Configuration Saved!');setTimeout(()=>{location.reload();},1500);}else{showPopup('✗ Save Failed!');}}window.addEventListener('load',()=>{setTarget('ft');poolLiveRemoteCodes();document.getElementById('remoteForm').addEventListener('submit',saveRemoteConfig);});</script></head><body><div class='card'><div class='title'>Remote Setup</div><div class='desc'> Tap an input, then press remote button!</div><form id='remoteForm'><label>Fan Toggle Code</label><div class='input-wrapper'><input type='text' id='ft' name='ft' onfocus='setTarget(\"ft\")' value='0x" + String(irConfig.fanToggle, HEX) + "' readonly required></div><label>Fan Speed Down Code</label><div class='input-wrapper'><input type='text' id='sd' name='sd' onfocus='setTarget(\"sd\")' value='0x" + String(irConfig.speedDown, HEX) + "' readonly required></div><label>Fan Speed Up Code</label><div class='input-wrapper'><input type='text' id='su' name='su' onfocus='setTarget(\"su\")' value='0x" + String(irConfig.speedUp, HEX) + "' readonly required></div><label>Light 1 Toggle Code</label><div class='input-wrapper'><input type='text' id='l1' name='l1' onfocus='setTarget(\"l1\")' value='0x" + String(irConfig.light1Toggle, HEX) + "' readonly required></div><label>Light 2 Toggle Code</label><div class='input-wrapper'><input type='text' id='l2' name='l2' onfocus='setTarget(\"l2\")' value='0x" + String(irConfig.light2Toggle, HEX) + "' readonly required></div><button type='submit'>Save IR Configuration</button><button type='button' class='back-btn' onclick=\"location.href='/'\">Back</button><button type='button' class='master-btn' onclick='masterKeyClick()'>MASTER KEY (3x in 5s)</button></form></div></body></html>";
+  return "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'><style>*{margin:0;padding:0;box-sizing:border-box;}body{background:#0f172a;font-family:'Segoe UI',Arial,sans-serif;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;}.card{background:#1e293b;border-radius:18px;padding:25px;width:100%;max-width:400px;box-shadow:0 8px 32px rgba(0,0,0,0.4);}.title{font-size:22px;font-weight:bold;text-align:center;margin-bottom:5px;color:#60a5fa;}.desc{font-size:13px;color:#a3e635;text-align:center;margin-bottom:15px;font-weight:600;}.input-wrapper{position:relative;margin-bottom:12px;}input{width:100%;padding:10px;margin:4px 0 0 0;border:2px solid #334155;background:#0f172a;border-radius:10px;font-size:14px;color:#fff;font-family:monospace;}input:focus{outline:none;border-color:#3b82f6;}.focused-field{border-color:#22c55e !important;box-shadow:0 0 10px rgba(34,197,94,0.3);}label{display:block;font-weight:600;font-size:13px;color:#e2e8f0;}button{width:100%;padding:12px;background:#8b5cf6;color:white;border:none;border-radius:10px;margin-top:10px;cursor:pointer;}.back-btn{background:#475569;margin-top:8px;}.master-btn{background:#ef4444;margin-top:15px;}.popup{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#22c55e;color:white;padding:12px 24px;border-radius:8px;font-weight:bold;box-shadow:0 4px 12px rgba(0,0,0,0.3);z-index:1000;animation:fadeInOut 2s ease-in-out;}@keyframes fadeInOut{0%{opacity:0;top:0;}15%{opacity:1;top:20px;}85%{opacity:1;top:20px;}100%{opacity:0;top:0;}}</style><script>let activeInputId='ft';function setTarget(id){document.querySelectorAll('input').forEach(el=>el.classList.remove('focused-field'));activeInputId=id;document.getElementById(id).classList.add('focused-field');}async function poolLiveRemoteCodes(){while(true){try{let res=await fetch('/api/get_live_ir');if(res.ok){let data=await res.json();if(data.captured&&data.code!=='0x0'){document.getElementById(activeInputId).value=data.code;}}}catch(e){}await new Promise(r=>setTimeout(r,300));}}let masterClicks=0;let masterTimer=null;function masterKeyClick(){masterClicks++;if(masterClicks===1){masterTimer=setTimeout(()=>{masterClicks=0;},5000);}if(masterClicks>=3){clearTimeout(masterTimer);masterClicks=0;if(confirm('RESET all settings except MQTT?')){fetch('/api/masterreset').then(()=>{alert('Device rebooting...');setTimeout(()=>{location.href='/';},2000);});}}}function showPopup(message){let popup=document.createElement('div');popup.className='popup';popup.textContent=message;document.body.appendChild(popup);setTimeout(()=>{popup.remove();},2000);}async function saveRemoteConfig(event){event.preventDefault();let ft=document.getElementById('ft').value;let su=document.getElementById('su').value;let sd=document.getElementById('sd').value;let l1=document.getElementById('l1').value;let l2=document.getElementById('l2').value;let response=await fetch('/save_remote?ft='+encodeURIComponent(ft)+'&su='+encodeURIComponent(su)+'&sd='+encodeURIComponent(sd)+'&l1='+encodeURIComponent(l1)+'&l2='+encodeURIComponent(l2),{method:'GET'});if(response.ok){showPopup('IR Configuration Saved!');setTimeout(()=>{location.href='/';},1500);}else{showPopup('Save Failed!');}}window.addEventListener('load',()=>{setTarget('ft');poolLiveRemoteCodes();document.getElementById('remoteForm').addEventListener('submit',saveRemoteConfig);});</script></head><body><div class='card'><div class='title'>Remote Setup</div><div class='desc'>Tap an input, then press remote button!</div><form id='remoteForm'><label>Fan Toggle Code</label><div class='input-wrapper'><input type='text' id='ft' name='ft' onfocus='setTarget(\"ft\")' value='0x" + String(irConfig.fanToggle, HEX) + "' readonly required></div><label>Fan Speed Down Code</label><div class='input-wrapper'><input type='text' id='sd' name='sd' onfocus='setTarget(\"sd\")' value='0x" + String(irConfig.speedDown, HEX) + "' readonly required></div><label>Fan Speed Up Code</label><div class='input-wrapper'><input type='text' id='su' name='su' onfocus='setTarget(\"su\")' value='0x" + String(irConfig.speedUp, HEX) + "' readonly required></div><label>Light 1 Toggle Code</label><div class='input-wrapper'><input type='text' id='l1' name='l1' onfocus='setTarget(\"l1\")' value='0x" + String(irConfig.light1Toggle, HEX) + "' readonly required></div><label>Light 2 Toggle Code</label><div class='input-wrapper'><input type='text' id='l2' name='l2' onfocus='setTarget(\"l2\")' value='0x" + String(irConfig.light2Toggle, HEX) + "' readonly required></div><button type='submit'>Save IR Configuration</button><button type='button' class='back-btn' onclick=\"location.href='/'\">Back</button><button type='button' class='master-btn' onclick='masterKeyClick()'>MASTER KEY (3x in 5s)</button></form></div></body></html>";
 }
 
 String settingsPage() {
-  return "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'><style>*{margin:0;padding:0;box-sizing:border-box;}body{background:#0f172a;font-family:'Segoe UI',Arial,sans-serif;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;}.card{background:#1e293b;border-radius:18px;padding:25px;width:100%;max-width:400px;box-shadow:0 8px 32px rgba(0,0,0,0.4);}.title{font-size:24px;font-weight:bold;text-align:center;margin-bottom:20px;color:#60a5fa;}.button-group{display:flex;flex-direction:column;gap:15px;}button{padding:14px;border:none;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer;transition:all 0.2s;}.btn-primary{background:#8b5cf6;color:white;}.btn-toggle{background:#475569;color:#94a3b8;}.active-on{background:#22c55e !important;color:white !important;box-shadow:0 4px 12px rgba(34,197,94,0.3);}.back-btn{background:#475569;color:white;margin-top:10px;}</style><script>let memoryEnabled=false;let wifiModeEnabled=false;async function toggleMemory(){let newState=!memoryEnabled;let endpoint=newState?'/api/memoryon':'/api/memoryoff';await fetch(endpoint);memoryEnabled=newState;const btn=document.getElementById('memBtn');if(memoryEnabled) btn.classList.add('active-on'); else btn.classList.remove('active-on');}async function toggleWiFiMode(){let newState=!wifiModeEnabled;let endpoint=newState?'/api/wifisafeon':'/api/wifisafeoff';await fetch(endpoint);wifiModeEnabled=newState;const btn=document.getElementById('wifiModeBtn');if(wifiModeEnabled) btn.classList.add('active-on'); else btn.classList.remove('active-on');}async function updateStatuses(){let mem=await(await fetch('/api/memorystatus')).json();let wfm=await(await fetch('/api/wifisafestatus')).json();memoryEnabled=mem.enabled;wifiModeEnabled=wfm.enabled;if(memoryEnabled) document.getElementById('memBtn').classList.add('active-on');if(wifiModeEnabled) document.getElementById('wifiModeBtn').classList.add('active-on');}window.addEventListener('load',()=>{updateStatuses();});</script></head><body><div class='card'><div class='title'> Settings</div><div class='button-group'><button class='btn-primary' onclick=\"location.href='/remote'\"> Remote Settings</button><button id='memBtn' class='btn-toggle' onclick='toggleMemory()'> Memory Save</button><button id='wifiModeBtn' class='btn-toggle' onclick='toggleWiFiMode()'> WiFi Mode</button><button class='back-btn' onclick=\"location.href='/'\"> Back to Home</button></div></div></body></html>";
+  return "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'><style>*{margin:0;padding:0;box-sizing:border-box;}body{background:#0f172a;font-family:'Segoe UI',Arial,sans-serif;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;}.card{background:#1e293b;border-radius:18px;padding:25px;width:100%;max-width:400px;box-shadow:0 8px 32px rgba(0,0,0,0.4);}.title{font-size:24px;font-weight:bold;text-align:center;margin-bottom:20px;color:#60a5fa;}.button-group{display:flex;flex-direction:column;gap:15px;}button{padding:14px;border:none;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer;transition:all 0.2s;}.btn-primary{background:#8b5cf6;color:white;}.btn-toggle{background:#475569;color:#94a3b8;}.active-on{background:#22c55e !important;color:white !important;box-shadow:0 4px 12px rgba(34,197,94,0.3);}.back-btn{background:#475569;color:white;margin-top:10px;}</style><script>let memoryEnabled=false;let wifiModeEnabled=false;async function toggleMemory(){let newState=!memoryEnabled;let endpoint=newState?'/api/memoryon':'/api/memoryoff';await fetch(endpoint);memoryEnabled=newState;const btn=document.getElementById('memBtn');if(memoryEnabled) btn.classList.add('active-on'); else btn.classList.remove('active-on');}async function toggleWiFiMode(){let newState=!wifiModeEnabled;let endpoint=newState?'/api/wifisafeon':'/api/wifisafeoff';await fetch(endpoint);wifiModeEnabled=newState;const btn=document.getElementById('wifiModeBtn');if(wifiModeEnabled) btn.classList.add('active-on'); else btn.classList.remove('active-on');}async function updateStatuses(){let mem=await(await fetch('/api/memorystatus')).json();let wfm=await(await fetch('/api/wifisafestatus')).json();memoryEnabled=mem.enabled;wifiModeEnabled=wfm.enabled;if(memoryEnabled) document.getElementById('memBtn').classList.add('active-on');if(wifiModeEnabled) document.getElementById('wifiModeBtn').classList.add('active-on');}window.addEventListener('load',()=>{updateStatuses();});</script></head><body><div class='card'><div class='title'>Settings</div><div class='button-group'><button class='btn-primary' onclick=\"location.href='/remote'\">Remote Settings</button><button id='memBtn' class='btn-toggle' onclick='toggleMemory()'>Memory Save</button><button id='wifiModeBtn' class='btn-toggle' onclick='toggleWiFiMode()'>WiFi Mode</button><button class='back-btn' onclick=\"location.href='/'\">Back to Home</button></div></div></body></html>";
 }
 
 String webpageMain() {
@@ -549,6 +561,7 @@ String webpageMain() {
 
 // ===== ROUTES =====
 void root() {
+  remoteLearningActive = false;
   String page = webpageMain();
   server.setContentLength(page.length());
   server.send(200, "text/html", "");
@@ -575,7 +588,8 @@ void apiSetSpeed() {
   if (server.hasArg("value")) {
     int targetPercent = server.arg("value").toInt();
     targetPercent = constrain(targetPercent, 0, 100);
-    delayMicros = map(targetPercent, 0, 100, MAX_DELAY, MIN_DELAY);
+    int maxD = getMaxDelay();
+    delayMicros = map(targetPercent, 0, 100, maxD, MIN_DELAY);
     clampDelayMicros();
     updateEffectiveDelay();
     triggerStateStorage();
@@ -594,7 +608,7 @@ void apiSpeedUp() {
   server.send(200, "application/json", getStateJSON());
 }
 void apiSpeedDown() {
-  if (delayMicros < MAX_DELAY) delayMicros += 500;
+  if (delayMicros < getMaxDelay()) delayMicros += 500;
   clampDelayMicros();
   updateEffectiveDelay();
   triggerStateStorage();
@@ -606,24 +620,45 @@ void apiL1Off() { light1State = false; digitalWrite(LIGHT1_PIN, LOW); triggerSta
 void apiL2On() { light2State = true; digitalWrite(LIGHT2_PIN, HIGH); triggerStateStorage(); publishMqttStatus(); server.send(200, "application/json", getStateJSON()); }
 void apiL2Off() { light2State = false; digitalWrite(LIGHT2_PIN, LOW); triggerStateStorage(); publishMqttStatus(); server.send(200, "application/json", getStateJSON()); }
 void wifi() { server.send(200, "text/html", wifiPage()); }
-void remote() { lastCapturedIRCode = 0; newIRCodeCaptured = false; remoteLearningActive = true; server.send(200, "text/html", remotePage()); }
-void apiGetLiveIR() { String json = "{ \"captured\":" + String(newIRCodeCaptured ? "true" : "false") + ", \"code\":\"0x" + String(lastCapturedIRCode, HEX) + "\" }"; newIRCodeCaptured = false; server.send(200, "application/json", json); }
-void handleMemoryOn() { 
-  memorySaveEnabled = true; 
-  saveMemorySaveToEEPROM(); 
-  saveStateToEEPROM(); 
-  server.send(200, "application/json", "{\"success\":true}"); 
+void remote() {
+  lastCapturedIRCode = 0;
+  newIRCodeCaptured = false;
+  remoteLearningActive = true;
+  server.send(200, "text/html", remotePage());
 }
-void handleMemoryOff() { 
-  memorySaveEnabled = false; 
-  saveMemorySaveToEEPROM(); 
-  server.send(200, "application/json", "{\"success\":true}"); 
+void apiGetLiveIR() {
+  String json = "{ \"captured\":" + String(newIRCodeCaptured ? "true" : "false") + ", \"code\":\"0x" + String(lastCapturedIRCode, HEX) + "\" }";
+  newIRCodeCaptured = false;
+  server.send(200, "application/json", json);
+}
+void handleMemoryOn() {
+  memorySaveEnabled = true;
+  saveMemorySaveToEEPROM();
+  saveStateToEEPROM();
+  server.send(200, "application/json", "{\"success\":true}");
+}
+void handleMemoryOff() {
+  memorySaveEnabled = false;
+  saveMemorySaveToEEPROM();
+  server.send(200, "application/json", "{\"success\":true}");
 }
 void handleMemoryStatus() { String json = "{\"enabled\":" + String(memorySaveEnabled ? "true" : "false") + "}"; server.send(200, "application/json", json); }
 void handleWiFiSafeOn() { wifiSafeEnabled = true; saveWiFiSafeToEEPROM(); wifiConnectStartTime = millis(); wifi_station_disconnect(); wifi_station_connect(); server.send(200, "application/json", "{\"success\":true}"); }
 void handleWiFiSafeOff() { wifiSafeEnabled = false; saveWiFiSafeToEEPROM(); wifi_station_disconnect(); wifiConnectStartTime = 0; server.send(200, "application/json", "{\"success\":true}"); }
 void handleWiFiSafeStatus() { String json = "{\"enabled\":" + String(wifiSafeEnabled ? "true" : "false") + "}"; server.send(200, "application/json", json); }
 void apiMqttStatus() { String json = "{\"connected\":" + String(mqttConnected ? "true" : "false") + "}"; server.send(200, "application/json", json); }
+void apiDebug() {
+  String json = "{";
+  json += "\"halfCycle\":" + String(measuredHalfCycle) + ",";
+  json += "\"maxDelay\":" + String(getMaxDelay()) + ",";
+  json += "\"minDelay\":" + String(MIN_DELAY) + ",";
+  json += "\"delayMicros\":" + String(delayMicros) + ",";
+  json += "\"effective\":" + String(effectiveDelayMicros) + ",";
+  json += "\"learning\":" + String(remoteLearningActive ? "true" : "false") + ",";
+  json += "\"freeHeap\":" + String(ESP.getFreeHeap());
+  json += "}";
+  server.send(200, "application/json", json);
+}
 
 void masterReset() {
   for (int i = 0; i < sizeof(StateData); i++) EEPROM.write(STATE_DATA_ADDR + i, 0);
@@ -665,26 +700,21 @@ void saveRemote() {
   remoteLearningActive = false;
   server.send(200, "text/html", "IR Config Saved. <a href='/'>Back to Home</a>");
 }
-void settings() { server.send(200, "text/html", settingsPage()); }
+void settings() {
+  remoteLearningActive = false;
+  server.send(200, "text/html", settingsPage());
+}
 
-// ===== MQTT EVENT HANDLERS =====
-void onMqttConnect(bool sessionPresent) {
-  mqttConnected = true;
-  mqttClient.subscribe(mqttConfig.controlTopic, 1);
-  publishMqttStatus();
-}
-void onMqttDisconnect(AsyncMqttClientDisconnectReason reason) {
-  mqttConnected = false;
-}
-void onMqttMessage(char* topic, char* payload, AsyncMqttClientMessageProperties properties, size_t len, size_t index, size_t total) {
-  char message[len + 1];
-  memcpy(message, payload, len);
-  message[len] = '\0';
-  String cmd = String(message);
+// ===== MQTT CALLBACK =====
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  String cmd;
+  cmd.reserve(length + 1);
+  for (unsigned int i = 0; i < length; i++) cmd += (char)payload[i];
   bool changed = false;
   if (cmd.startsWith("SPEED_")) {
     int val = cmd.substring(6).toInt();
-    delayMicros = map(val, 0, 100, MAX_DELAY, MIN_DELAY);
+    int maxD = getMaxDelay();
+    delayMicros = map(val, 0, 100, maxD, MIN_DELAY);
     clampDelayMicros();
     changed = true;
   } else if (cmd == "FAN_ON") {
@@ -698,7 +728,7 @@ void onMqttMessage(char* topic, char* payload, AsyncMqttClientMessageProperties 
     clampDelayMicros();
     changed = true;
   } else if (cmd == "FAN_DOWN") {
-    if (delayMicros < MAX_DELAY) delayMicros += 500;
+    if (delayMicros < getMaxDelay()) delayMicros += 500;
     clampDelayMicros();
     changed = true;
   } else if (cmd == "L1_ON") {
@@ -719,7 +749,7 @@ void onMqttMessage(char* topic, char* payload, AsyncMqttClientMessageProperties 
     changed = true;
   } else if (cmd == "REFRESH_STATE" || cmd == "GET_STATUS") {
     publishMqttStatus();
-    changed = false;
+    return;
   }
   if (changed) {
     updateEffectiveDelay();
@@ -728,12 +758,43 @@ void onMqttMessage(char* topic, char* payload, AsyncMqttClientMessageProperties 
     publishMqttStatus();
   }
 }
+
+// ===== MQTT CONNECT (flespi + TLS) =====
 void connectToMqtt() {
-  if (strlen(mqttConfig.user) > 0) {
-    mqttClient.setCredentials(mqttConfig.user, mqttConfig.pass);
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (strlen(mqttConfig.host) == 0) return;
+  if (ESP.getFreeHeap() < 10000) {
+    Serial.println("Low heap, skip MQTT");
+    return;
   }
+
+  espClient.setBufferSizes(512, 512);
+  espClient.setTimeout(7000);
+  espClient.setInsecure();
+
   mqttClient.setServer(mqttConfig.host, mqttConfig.port);
-  mqttClient.connect();
+  mqttClient.setCallback(mqttCallback);
+  mqttClient.setBufferSize(512);
+  mqttClient.setKeepAlive(30);
+  mqttClient.setSocketTimeout(5);
+
+  String clientId = "esp8266_" + String(ESP.getChipId(), HEX);
+  Serial.printf("MQTT connecting %s:%u heap=%u\n", mqttConfig.host, mqttConfig.port, ESP.getFreeHeap());
+  yield();
+  ESP.wdtFeed();
+
+  if (mqttClient.connect(clientId.c_str(), mqttConfig.user, mqttConfig.pass)) {
+    mqttConnected = true;
+    mqttClient.subscribe(mqttConfig.controlTopic, 1);
+    publishMqttStatus();
+    Serial.println("MQTT connected");
+  } else {
+    mqttConnected = false;
+    Serial.printf("MQTT fail rc=%d\n", mqttClient.state());
+    espClient.stop();
+  }
+  yield();
+  ESP.wdtFeed();
 }
 
 // ===== IR HANDLING =====
@@ -742,17 +803,19 @@ void handleIR() {
   uint32_t code = results.value;
   irrecv.resume();
   if (code == 0xFFFFFFFF || code == 0x0) return;
+
   if (remoteLearningActive) {
     lastCapturedIRCode = code;
     newIRCodeCaptured = true;
     return;
   }
+
   bool targetHit = false;
   if (code == irConfig.speedDown && delayMicros > MIN_DELAY) {
     delayMicros -= 500;
     clampDelayMicros();
     targetHit = true;
-  } else if (code == irConfig.speedUp && delayMicros < MAX_DELAY) {
+  } else if (code == irConfig.speedUp && delayMicros < getMaxDelay()) {
     delayMicros += 500;
     clampDelayMicros();
     targetHit = true;
@@ -776,7 +839,7 @@ void handleIR() {
   }
 }
 
-// ===== NON‑BLOCKING WIFI START =====
+// ===== NON-BLOCKING WIFI START =====
 void startWiFi() {
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(ap_ssid, ap_pass);
@@ -790,26 +853,26 @@ void startWiFi() {
 
 // ===== SETUP =====
 void setup() {
+  Serial.begin(115200);
   EEPROM.begin(EEPROM_SIZE);
-  pinMode(ZC_PIN, INPUT);
+  pinMode(ZC_PIN, INPUT_PULLUP);
   pinMode(TRIAC_PIN, OUTPUT);
   pinMode(LIGHT1_PIN, OUTPUT);
   pinMode(LIGHT2_PIN, OUTPUT);
-  
-  // ===== বাটন পিন সেটআপ (ইন্টার্নাল পুল-আপ সহ) =====
+
   pinMode(BTN_FAN_ON, INPUT_PULLUP);
   pinMode(BTN_SPEED_UP, INPUT_PULLUP);
   pinMode(BTN_SPEED_DOWN, INPUT_PULLUP);
-  pinMode(BTN_LIGHT1, INPUT_PULLUP);  // GPIO3/RX
-  pinMode(BTN_LIGHT2, INPUT_PULLUP);  // GPIO1/TX
-  
+  pinMode(BTN_LIGHT1, INPUT_PULLUP);
+  pinMode(BTN_LIGHT2, INPUT_PULLUP);
+
   digitalWrite(LIGHT1_PIN, LOW);
   digitalWrite(LIGHT2_PIN, LOW);
   digitalWrite(TRIAC_PIN, LOW);
-  
+
   attachInterrupt(digitalPinToInterrupt(ZC_PIN), zcISR, FALLING);
   timer1_attachInterrupt(onTimerISR);
-  
+
   irrecv.enableIRIn();
   loadWiFi();
   loadMQTTConfig();
@@ -826,9 +889,9 @@ void setup() {
   updateEffectiveDelay();
   MDNS.begin("smarthome");
   MDNS.addService("http", "tcp", 80);
-  mqttClient.onConnect(onMqttConnect);
-  mqttClient.onDisconnect(onMqttDisconnect);
-  mqttClient.onMessage(onMqttMessage);
+
+  mqttClient.setCallback(mqttCallback);
+
   server.on("/", root);
   server.on("/api/status", apiStatus);
   server.on("/api/changed", apiChanged);
@@ -855,7 +918,11 @@ void setup() {
   server.on("/api/wifisafestatus", handleWiFiSafeStatus);
   server.on("/api/mqttstatus", apiMqttStatus);
   server.on("/api/masterreset", handleMasterReset);
+  server.on("/api/debug", apiDebug);
   server.begin();
+
+  Serial.println("Smart Home Started (flespi)");
+  Serial.printf("Default half-cycle: %u us\n", measuredHalfCycle);
 }
 
 void loop() {
@@ -869,13 +936,18 @@ void loop() {
     lastIRCheckTime = currentMillis;
     handleIR();
   }
-  
-  // ===== বাটন চেক =====
+
   if (currentMillis - lastButtonCheckTime >= BUTTON_CHECK_INTERVAL) {
     lastButtonCheckTime = currentMillis;
     handleButtons();
   }
-  
+
+  if (currentMillis - lastClampTime >= CLAMP_INTERVAL) {
+    lastClampTime = currentMillis;
+    clampDelayMicros();
+    updateEffectiveDelay();
+  }
+
   commitStateIfPending();
 
   if (memorySaveEnabled && stateDirty) {
@@ -890,11 +962,19 @@ void loop() {
     wifiConnectStartTime = 0;
   }
 
-  if (WiFi.status() == WL_CONNECTED && !mqttClient.connected()) {
-    if (currentMillis - lastMqttRetryTime >= MQTT_RETRY_INTERVAL) {
-      lastMqttRetryTime = currentMillis;
-      connectToMqtt();
+  if (WiFi.status() == WL_CONNECTED) {
+    if (mqttClient.connected()) {
+      mqttConnected = true;
+      mqttClient.loop();
+    } else {
+      mqttConnected = false;
+      if (currentMillis - lastMqttRetryTime >= MQTT_RETRY_INTERVAL) {
+        lastMqttRetryTime = currentMillis;
+        connectToMqtt();
+      }
     }
+  } else {
+    mqttConnected = false;
   }
 
   if (hasPendingLongPoll) {
@@ -907,7 +987,8 @@ void loop() {
   }
 
   server.handleClient();
-  
+  yield();
+
   if (currentMillis - lastMDNSUpdateTime >= MDNS_UPDATE_INTERVAL) {
     lastMDNSUpdateTime = currentMillis;
     MDNS.update();
